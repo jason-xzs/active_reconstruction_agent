@@ -1,0 +1,15 @@
+{
+  "baseline_archive": "pami-realman-ubuntu2404-cpu-20261114.tar.gz",
+  "baseline_sha256": "0a37bb891d79911ef0dc39fab9822735272a961fe066c6ea9ead5df1cc66f568",
+  "export_adjustments": [
+    {
+      "file": "code/active_reconstruction_agent/src/geometry/rgb_part_fit.py",
+      "source_sha256": "2224eaaea94837fe6cb684bd74d03c5a842b3ae0ac35f3e06f7e60bb1c26a8d3",
+      "export_sha256": "d11d23b876f91583c86bfff8b8e501c9f3ac31fdda0a47a91d7b515c440a130d",
+      "reason": "Optional RGB part LightGlue matcher defaults to CPU; explicit device remains supported"
+    }
+  ],
+  "scope": "Real-robot runtime source baseline; simulation data, logs, weights and environments excluded",
+  "sam2_source_location": "vendor/sam2",
+  "live_research_checkout_modified": false
+}

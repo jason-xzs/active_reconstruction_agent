@@ -1,0 +1,19 @@
+{
+  "camera": "wrist_left",
+  "sensor_mode": "top_rgbd",
+  "step": 0,
+  "phase": "pregrasp",
+  "timestamp_s": null,
+  "rgb": "frames/wrist_left/000000.png",
+  "depth_npy": null,
+  "mask_npy": "mask/wrist_left/000000.npy",
+  "intrinsics": null,
+  "camera_pos_xyz": null,
+  "camera_quat_wxyz": null,
+  "object_pos_xyz": null,
+  "object_quat_wxyz": null,
+  "object_pose_source": "visual_tracking",
+  "tracking_valid": false,
+  "tracking_confidence": null,
+  "mask_source": "replace_with_actual_segmentation_method"
+}

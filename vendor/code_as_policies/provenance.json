@@ -1,0 +1,16 @@
+{
+  "repo": "google-research/google-research",
+  "commit": "b0cb09dd4a7ee2f1d11567b563b029db8fcd2f12",
+  "source": "code_as_policies/Interactive_Demo.ipynb",
+  "cells": [
+    {
+      "index": 5,
+      "sha256": "b4f1d62b8f9b2b862facf77ac662a0b0e5f42c06863bb44f26c3485b01f94225"
+    },
+    {
+      "index": 12,
+      "sha256": "377a5deb351b4643bed8c76e1db5795ef031d7f8bebc8466e2e4ee1750b07c83"
+    }
+  ],
+  "license": "Apache-2.0"
+}

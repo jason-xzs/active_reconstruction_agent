@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "backend": "real",
+  "sensor_mode": "rgb",
+  "units": {"length": "m", "angle": "rad", "time": "s"},
+  "robot": {
+    "left": {"sdk_adapter": null, "dof": null, "joint_names": [], "urdf": null, "limits_file": null, "T_world_base_file": null, "flange_frame": null, "tcp_frame": null, "sdk_angle_unit": null, "gripper_adapter": null},
+    "right": {"sdk_adapter": null, "dof": null, "joint_names": [], "urdf": null, "limits_file": null, "T_world_base_file": null, "flange_frame": null, "tcp_frame": null, "sdk_angle_unit": null, "gripper_adapter": null}
+  },
+  "cameras": {
+    "top": {"modality": "rgb", "driver": null, "serial": null, "intrinsics_file": null, "T_world_camera_file": null, "depth_scale_m_per_unit": null},
+    "wrist_left": {"modality": "rgb", "driver": null, "serial": null, "intrinsics_file": null, "T_flange_camera_file": null, "parent_arm": "left"},
+    "wrist_right": {"modality": "rgb", "driver": null, "serial": null, "intrinsics_file": null, "T_flange_camera_file": null, "parent_arm": "right"}
+  },
+  "perception": {"segmentation_adapter": null, "object_pose_tracker": null, "grasp_verifier": null, "minimum_tracking_confidence": null},
+  "execution": {"checked_executor_adapter": null, "collision_model_file": null, "workspace_file": null, "maximum_joint_velocity_rad_s": null, "maximum_tcp_velocity_m_s": null, "minimum_clearance_m": null, "watchdog_timeout_s": null, "maximum_sensor_skew_s": null, "maximum_state_age_s": null, "emergency_stop_adapter": null},
+  "agent": {"model": "gpt-5.6-sol", "reasoning_effort": "high", "base_url": "https://ai2robcowork.site/openai/v1", "credential_source": "environment_or_local_auth_file"}
+}
