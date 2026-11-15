@@ -43,8 +43,8 @@ def reachable_views(source,state=None,visual=None):
     camera=None
     for record in reversed(records):
         if record.get('camera')=='wrist_right' and record.get('mask_npy'):
-            from pathlib import Path
-            mask=Path(record['mask_npy']);mask=mask if mask.is_absolute() else source/mask
+            from runtime.result_paths import resolve_sensor_path
+            mask=resolve_sensor_path(record['mask_npy'],source)
             camera={'intrinsics':record['intrinsics'],'image_shape':np.load(mask,mmap_mode='r').shape,
                     'sensor_depth_used':bool(record.get('depth_npy'))}
             break

@@ -85,7 +85,10 @@ def is_transient_service_error(error):
     status = error.code if isinstance(error, urllib.error.HTTPError) else getattr(error, 'status_code', None)
     if status is not None:
         if status==429 and http_error_diagnostic(error).get('quota'):return False
-        return status in (408, 429, 500, 502, 503, 504)
+        # Reverse proxies can fail before an upstream response exists. These
+        # are transport faults, not invalid modeling decisions. Do not include
+        # persistent TLS/configuration errors (525/526) or authorization errors.
+        return status in (408, 429, 500, 502, 503, 504, 520, 521, 522, 523, 524)
     return isinstance(error, (urllib.error.URLError, TimeoutError, ConnectionError)) or type(error).__name__ in ('APIConnectionError', 'APITimeoutError', 'RemoteDisconnected')
 
 
@@ -96,7 +99,7 @@ class ResponseServiceError(ValueError):
         self.code=label(error.get('code'))
         self.error_type=label(error.get('type'))
         self.response_status=label(status)
-        self.retryable=self.code in ('server_is_overloaded','server_error','rate_limit_exceeded') or self.error_type in ('service_unavailable_error','server_error','rate_limit_error')
+        self.retryable=self.code in ('server_is_overloaded','server_error','rate_limit_exceeded','incomplete_response_stream') or self.error_type in ('service_unavailable_error','server_error','rate_limit_error')
         self.quota=any(phrase in json.dumps(error,ensure_ascii=False).lower() for phrase in QUOTA_PHRASES)
         if self.quota:self.retryable=False
         self.retry_after_s=None
@@ -120,10 +123,13 @@ def normalize_response(payload):
         for frame in wrapped.replace('\r\n','\n').split('\n\n'):
             data='\n'.join(line[5:].lstrip() for line in frame.split('\n') if line.startswith('data:'))
             if not data or data=='[DONE]':continue
-            event=json.loads(data)
+            try:event=json.loads(data)
+            except json.JSONDecodeError as error:
+                raise ResponseServiceError({'code':'incomplete_response_stream','type':'transport_error'}) from error
             if event.get('type') in ('response.completed','response.failed','response.incomplete'):
                 terminal=event.get('response')
-        if not isinstance(terminal,dict):raise ValueError('Wrapped Responses stream has no terminal response')
+        if not isinstance(terminal,dict):
+            raise ResponseServiceError({'code':'incomplete_response_stream','type':'transport_error'})
         payload=terminal
     if payload.get('error') or payload.get('status') in ('failed','incomplete','cancelled'):
         raise ResponseServiceError(payload.get('error') or {},payload.get('status','failed'))

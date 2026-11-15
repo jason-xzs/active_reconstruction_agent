@@ -30,17 +30,30 @@ def resolve_artifact(path, root=OUTPUTS.parent):
     return path
 
 
+def resolve_sensor_path(path, base, root=OUTPUTS.parent):
+    """Read run-relative, legacy project-relative, or absolute sensor paths.
+
+    Older recordings already include the run directory in relative paths.
+    Prefer a file local to the recording, then the project/archive location;
+    never depend on the caller's working directory.
+    """
+    path=Path(path)
+    if path.is_absolute():return resolve_artifact(path,root)
+    local=resolve_artifact(Path(base)/path,root)
+    if local.exists():return local
+    project=resolve_artifact(path,root)
+    return project if project.exists() else local
+
+
 def resolve_record_paths(record, base, root=OUTPUTS.parent):
     """Resolve only declared sensor paths, leaving data and frozen files intact."""
     result=dict(record)
     for key in ('rgb','depth_npy','mask_npy','illumination_json','lighting_json'):
         if result.get(key):
-            path=Path(result[key])
-            result[key]=str(resolve_artifact(path if path.is_absolute() else Path(base)/path,root))
+            result[key]=str(resolve_sensor_path(result[key],base,root))
     if isinstance(result.get('surface_illumination'),dict) and result['surface_illumination'].get('field'):
         result['surface_illumination']=dict(result['surface_illumination'])
-        path=Path(result['surface_illumination']['field'])
-        result['surface_illumination']['field']=str(resolve_artifact(path if path.is_absolute() else Path(base)/path,root))
+        result['surface_illumination']['field']=str(resolve_sensor_path(result['surface_illumination']['field'],base,root))
     return result
 
 

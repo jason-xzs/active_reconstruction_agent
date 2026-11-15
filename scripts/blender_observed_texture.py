@@ -134,6 +134,82 @@ def portable_constant_materials(meshes, output, *, allow_uv_image=False):
     return True
 
 
+def portable_authored_metric_atlas(meshes, output):
+    """Bake shader edits in the verified existing atlas, keeping UV and size.
+
+    Direct image materials use portable_constant_materials first. This handles
+    authored color-node edits without shrinking their source atlas to 8 pixels
+    per triangle. Unsupported UV layouts fall back without changing the scene.
+    The native checkpoint has already been saved by the caller.
+    """
+    from geometry.retained_texture_atlas import retained_metric_layout,retained_mixed_layout
+    from geometry.metric_texture_atlas import fill_metric_gutters
+    uv_names=set();triangles=[];sizes=set()
+    for obj in meshes:
+        if obj.modifiers or not obj.data.uv_layers.active:return False
+        layer=obj.data.uv_layers.active;uv_names.add(layer.name)
+        if not layer.active_render:return False
+        for poly in obj.data.polygons:
+            if len(poly.loop_indices)!=3:return False
+            triangles.append([layer.data[i].uv[:] for i in poly.loop_indices])
+        for mat in obj.data.materials:
+            if mat is None or not mat.use_nodes:return False
+            for node in mat.node_tree.nodes:
+                if node.type=='TEX_IMAGE' and node.image is not None:
+                    w,h=node.image.size
+                    if w!=h:return False
+                    sizes.add(w)
+    if len(uv_names)!=1 or not sizes:return False
+    size=max(sizes);layout=retained_metric_layout(triangles,size);mixed=None
+    if layout is None:
+        mixed=retained_mixed_layout(triangles,size,isolate_overlaps=True)
+        if mixed is None:return False
+        layout=mixed['origins'],mixed['tiles']
+    uv_name=next(iter(uv_names));origins,tiles=layout
+    if mixed and 'destination_uvs' in mixed:
+        uv_name='RetainedPhotoBake'
+        while any(obj.data.uv_layers.get(uv_name) for obj in meshes):uv_name+='_Next'
+        offset=0
+        for obj in meshes:
+            source_layer=obj.data.uv_layers.active
+            layer=obj.data.uv_layers.new(name=uv_name)
+            for poly in obj.data.polygons:
+                for loop,coord in zip(poly.loop_indices,mixed['destination_uvs'][offset]):layer.data[loop].uv=coord
+                offset+=1
+            source_layer.active_render=True
+    rgb,prior_report=bake_material_prior(meshes,uv_name,size)
+    atlas=np.ones((size,size,4),np.float32);atlas[...,:3]=rgb
+    del rgb
+    fill_metric_gutters(atlas,origins,tiles)
+    image=bpy.data.images.new('AuthoredMetricAtlas',width=size,height=size,alpha=True)
+    image.colorspace_settings.name='sRGB';image.pixels.foreach_set(atlas.reshape(-1))
+    image.filepath_raw=str(Path(output)/'texture.png');image.file_format='PNG';image.save();image.pack()
+    material=bpy.data.materials.new('AuthoredMetricAtlas_Unlit');material.use_nodes=True
+    nodes=material.node_tree.nodes;nodes.clear()
+    tex=nodes.new('ShaderNodeTexImage');tex.image=image
+    emission=nodes.new('ShaderNodeEmission');out=nodes.new('ShaderNodeOutputMaterial')
+    material.node_tree.links.new(tex.outputs['Color'],emission.inputs['Color'])
+    material.node_tree.links.new(emission.outputs[0],out.inputs['Surface'])
+    for obj in meshes:
+        obj.data.uv_layers.active=obj.data.uv_layers[uv_name]
+        obj.data.uv_layers[uv_name].active_render=True
+        obj.data.materials.clear();obj.data.materials.append(material)
+        for poly in obj.data.polygons:poly.material_index=0
+    (Path(output)/'texture_report.json').write_text(json.dumps(dict(
+        mode='authored_color_baked_in_retained_mixed_atlas' if mixed else 'authored_color_baked_in_retained_metric_atlas',RGB_reprojected=False,
+        texture_size=size,existing_image_size_wh=[size,size],existing_UV_preserved=not bool(mixed and 'destination_uvs' in mixed),
+        isolated_overlap_faces=mixed.get('isolated_overlap_faces',0) if mixed else 0,
+        existing_image_resampled=True,geometry_modified=False,GT_read=False,
+        atlas_triangles=len(triangles),tile_counts={str(t):int((tiles==t).sum()) for t in np.unique(tiles)},
+        native_photo_triangles=mixed['photo_triangles'] if mixed else 0,
+        UV_validation='Nonoverlapping photo interiors and separated metric gutters' if mixed else 'Disjoint metric tiles',
+        material_prior=prior_report,
+        scope='Authored shader colors baked at retained atlas size and UV coordinates with disjoint gutters. '
+              'Baking still samples the shader; this is not byte-exact texture preservation, a new photograph, '
+              'BRDF recovery, or appearance acceptance.'),indent=2))
+    return True
+
+
 def sample_simple_image_prior(meshes,faces,sample_faces,sample_bary):
     """Resample a plain packed emission image without a full Cycles UV bake.
 
@@ -622,19 +698,24 @@ def bake_observed_texture(meshes, observations, output, quality='legacy',prior_o
                     ids=np.flatnonzero(supported);supported[ids]&=surface_visibility.visible(reference_eye,points[ids])
                     reference_correspondences[view]=(mapped,supported)
             texel_sources,texel_anchor_report=anchor_texel_sources(points,normals,data,surface_visibility,source_anchor_plan['anchors'],robot_visibility,reference_correspondences)
+    projection_candidates=0
     for source_index,(rgb,depth,mask,k,t_c,r_c,t_o,r_o,confidence,clean) in enumerate(data):
-        world=points@r_o.T+t_o
+        from geometry.rgb_texture_selection import texture_source_indices
+        source_ids=texture_source_indices(len(points),source_index,surface_labels,texel_sources,has_depth=depth is not None)
+        projection_candidates+=len(source_ids)
+        if not len(source_ids):continue
+        world=points[source_ids]@r_o.T+t_o
         pc=(world-t_c)@r_c
         if source_index in reference_correspondences:
             # Use a bounded measured correspondence only inside an accepted
             # photo patch. Ordinary UV projection elsewhere stays unchanged.
-            ids=np.flatnonzero(texel_sources==source_index);mapped=reference_correspondences[source_index][0][ids]
+            ids=np.flatnonzero(texel_sources[source_ids]==source_index);mapped=reference_correspondences[source_index][0][source_ids[ids]]
             pc[ids]=(mapped@r_o.T+t_o-t_c)@r_c
         valid=pc[:,2]>.01
         uv=pc[:,:2]/np.maximum(pc[:,2,None],1e-9)*k[:2]+k[2:]
         xy=np.round(uv).astype(np.int64);h,w=mask.shape
         valid &= (xy[:,0]>=0)&(xy[:,0]<w)&(xy[:,1]>=0)&(xy[:,1]<h)
-        idx=np.where(valid)[0];x,y=xy[idx,0],xy[idx,1]
+        idx=np.where(valid)[0];global_ids=source_ids[idx];x,y=xy[idx,0],xy[idx,1]
         if depth is not None:
             residual=np.abs(depth[y,x]-pc[idx,2]);valid_local=mask[y,x] & np.isfinite(residual) & (residual<.008)
             if quality=='coherent_clean':
@@ -651,7 +732,7 @@ def bake_observed_texture(meshes, observations, output, quality='legacy',prior_o
         else:
             residual=np.zeros(len(idx));valid_local=mask[y,x]
         toward=t_c-world[idx];toward/=np.maximum(np.linalg.norm(toward,axis=1,keepdims=True),1e-9)
-        facing=np.einsum('ij,ij->i',normals[idx]@r_o.T,toward)
+        facing=np.einsum('ij,ij->i',normals[global_ids]@r_o.T,toward)
         weight=np.maximum(facing,0)*np.exp(-residual/.004)*valid_local
         if quality=='calibrated_rgb':
             weight*=np.maximum(facing,0)*(k[0]/np.maximum(pc[idx,2],.03)/2000.)**2*confidence
@@ -662,28 +743,24 @@ def bake_observed_texture(meshes, observations, output, quality='legacy',prior_o
             # visible; held views fill newly exposed regions. A clean label is
             # an explicit published reference, not merely a pregrasp timestamp.
             if clean and not (quality=='coherent_clean' and normalized):weight*=100
-        if surface_labels is not None:
-            label_matches=surface_labels[idx]==source_index
-            if depth is not None:label_matches|=surface_labels[idx]<0
-            if texel_sources is not None:
-                label_matches=np.where(texel_sources[idx]>=0,texel_sources[idx]==source_index,label_matches)
-            weight*=label_matches
+        # The exact original label gate already selected source_ids; all
+        # geometric, depth, robot, facing and current-best vetoes still apply.
         if robot_visibility[source_index] is not None:
-            candidate=np.where(weight>best[idx])[0]
+            candidate=np.where(weight>best[global_ids])[0]
             clear=robot_visibility[source_index].unoccluded(t_c,world[idx[candidate]])
             weight[candidate[~clear]]=0
         if ray_visibility:
             # Geometric self-visibility against the GENERATED mesh, never
             # sensor/GT depth. Test only candidates that can replace a texel.
             camera_object=(t_c-t_o)@r_o
-            candidate=np.where(weight>best[idx])[0]
-            visible=surface_visibility.visible(camera_object,points[idx[candidate]])
+            candidate=np.where(weight>best[global_ids])[0]
+            visible=surface_visibility.visible(camera_object,points[global_ids[candidate]])
             ray_counts['tested']+=len(candidate)
             ray_counts['occluded_or_missed']+=int((~visible).sum())
             weight[candidate[~visible]]=0
-        use=weight>best[idx];selected=idx[use]
+        use=weight>best[global_ids];selected=global_ids[use]
         if quality!='legacy':
-            uv_sample=np.clip(uv[selected],[0,0],[w-1.001,h-1.001])
+            uv_sample=np.clip(uv[idx[use]],[0,0],[w-1.001,h-1.001])
             xy0=np.floor(uv_sample).astype(int);fraction=uv_sample-xy0
             x0,y0=xy0.T;dx,dy=fraction.T
             colors[selected]=(rgb[y0,x0]*(1-dx)[:,None]*(1-dy)[:,None]+
@@ -771,6 +848,10 @@ def bake_observed_texture(meshes, observations, output, quality='legacy',prior_o
                 'scope':'Bounded rotation-identified relative diffuse reflectance; ambient gauge fixed, not absolute albedo or full PBR.'},
             'inferred_material':inference_report,
             'surface_coherent_selection':selection_report,
+            'projection_workload':{'unculled_source_texel_pairs':len(data)*len(points),
+                'projected_source_texel_pairs':projection_candidates,
+                'source_label_gate_applied_before_projection':True,
+                'scope':'Only identically zero label-weight pairs skipped; every measured and visibility veto is retained.'},
             'seam_leveling':seam_report,
             'depth_verified_unlabelled_texels':int((observed&(surface_labels<0)).sum()) if surface_labels is not None else 0,
             'robot_occlusion':[r.report() if r is not None else {'available':False,'reason':'No synchronized gripper state supplied'} for r in robot_visibility],

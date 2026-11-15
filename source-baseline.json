@@ -1,15 +1,21 @@
 {
-  "baseline_archive": "pami-realman-ubuntu2404-cpu-20261114.tar.gz",
-  "baseline_sha256": "0a37bb891d79911ef0dc39fab9822735272a961fe066c6ea9ead5df1cc66f568",
+  "baseline_commit": "60c0307225cfac311f6982c45b11b55f75ec6ce3",
+  "snapshot_created_at": "2026-11-16T02:31:50.024345+08:00",
+  "source_archive_sha256": "382b7efc23f6b0ab05eb511a516415f874c9811c7d4015a16d8b6a824b89940e",
+  "scope": "2026-11-16 frozen runtime and offline tests; excludes simulation entry, assets, weights, logs and paper sources",
   "export_adjustments": [
     {
       "file": "code/active_reconstruction_agent/src/geometry/rgb_part_fit.py",
       "source_sha256": "2224eaaea94837fe6cb684bd74d03c5a842b3ae0ac35f3e06f7e60bb1c26a8d3",
       "export_sha256": "d11d23b876f91583c86bfff8b8e501c9f3ac31fdda0a47a91d7b515c440a130d",
       "reason": "Optional RGB part LightGlue matcher defaults to CPU; explicit device remains supported"
+    },
+    {
+      "file": "code/active_reconstruction_agent/src/harness/codex_agent.py",
+      "source_sha256": "06809930cbbba5ec2cd28e004af1c16ecd9df3b0a7eb4f47fcc7ac832fd603cf",
+      "export_sha256": "3bd5cde514044c087f769e1d9e77edeec6b755598211f2b30a0742c8ef24dff9",
+      "reason": "Use VIGA_PYTHON or the current interpreter for portable harness asset tools"
     }
   ],
-  "scope": "Real-robot runtime source baseline; simulation data, logs, weights and environments excluded",
-  "sam2_source_location": "vendor/sam2",
-  "live_research_checkout_modified": false
+  "research_source_modified": false
 }

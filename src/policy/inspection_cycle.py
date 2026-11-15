@@ -25,7 +25,8 @@ def inspection_failure(completed_views, maximum_views, *, reconstruction_enabled
     return None
 
 
-def review_candidate(modeled_records, records, completed_views, remaining_rounds):
+def review_candidate(modeled_records, records, completed_views, remaining_rounds,
+                     *, initial_sweep_views=0, acquisition_blocked=False):
     """Offer a non-motion action only for new, retained sensor evidence.
 
     Motion keyframes are real measurements even when a later waypoint fails.
@@ -35,11 +36,16 @@ def review_candidate(modeled_records, records, completed_views, remaining_rounds
     from policy.online_reconstruction import pending_measurements
     if completed_views < 1 or remaining_rounds < 1:
         return None
+    first_review=not modeled_records
+    if first_review and completed_views<initial_sweep_views and not acquisition_blocked:
+        return None
     pending = pending_measurements(modeled_records, records, [])
     if not pending:
         return None
     return dict(candidate_id='review_asset', action='review_asset',
                 new_registered_observations=len(pending),
+                initial_sweep_views=initial_sweep_views,
+                early_first_review_due_to_blocked_acquisition=bool(first_review and completed_views<initial_sweep_views),
                 description='Pause robot motion and reconstruct/review the acquired evidence now. '
                 'The review may request an edit, another observation, or finish. '
                 'This action does not count as a captured view or a quality pass.')

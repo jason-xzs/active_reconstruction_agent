@@ -537,20 +537,36 @@ def export_measured_asset(source,out,records=None,completion=None):
     if not records:raise ValueError('No registered RGB-D observations to texture')
     inputs=out/'inputs';inputs.mkdir(exist_ok=True)
     seed=inputs/'measurement_mesh.ply';shutil.copy2(out/'mesh.ply',seed)
-    views=[]
+    views=[];review_visibility=[]
     # A small deterministic audit subset bounds rendering time. All registered
     # observations remain available to the visibility-tested texture baker.
-    for i in np.linspace(0,len(records)-1,min(8,len(records))).astype(int):
+    preferred=np.linspace(0,len(records)-1,min(8,len(records))).astype(int).tolist()
+    candidates=list(dict.fromkeys(preferred+np.linspace(0,len(records)-1,min(24,len(records))).astype(int).tolist()))
+    for i in candidates:
         r=records[i];pose=transform(r['object_pos_xyz'],r['object_quat_wxyz']);cam,_=camera(r)
         local=np.linalg.inv(pose)@cam
+        original_mask=np.load(r['mask_npy']).astype(bool);mask=original_mask
+        if r.get('depth_npy') and r.get('robot_grippers'):
+            from benchmark_frozen_reconstruction import masked_depth
+            mask=masked_depth(r)>0
+        fraction=float(mask.sum()/max(1,original_mask.sum()))
+        accepted=bool(mask.sum()>=80 and fraction>=.15)
+        review_visibility.append(dict(camera=r['camera'],step=r['step'],original_mask_pixels=int(original_mask.sum()),
+            visible_target_pixels=int(mask.sum()),unoccluded_fraction=fraction,selected=accepted))
+        if not accepted:continue
         image=Image.open(r['rgb']).convert('RGB');name=f'view_{len(views)}'
         image.save(inputs/(name+'.png'))
-        Image.fromarray(np.load(r['mask_npy']).astype(np.uint8)*255).save(inputs/(name+'_mask.png'))
+        Image.fromarray(mask.astype(np.uint8)*255).save(inputs/(name+'_mask.png'))
         views.append({'id':len(views),'image':name+'.png','mask':name+'_mask.png',
             'width':image.width,'height':image.height,'intrinsics':r['intrinsics'],
             'camera_position_object':local[:3,3].tolist(),'camera_rotation_ros_to_object':local[:3,:3].tolist(),
             'source_camera':r['camera'],'source_step':r['step'],'capture_index':r['step'],
-            'phase':r.get('phase','held')})
+            'phase':r.get('phase','held'),'visible_target_pixels':int(mask.sum()),
+            'review_robot_occlusion_filtered':bool(r.get('depth_npy') and r.get('robot_grippers'))})
+        if len(views)>=8:break
+    if not views:raise ValueError('No unoccluded measured target pixels available for asset review')
+    (out/'review_visibility.json').write_text(json.dumps(dict(records=review_visibility,
+        scope='Review subset excludes known robot surfaces using synchronized robot CAD and depth. Original acquired images and fusion records are retained; this is not a complete-appearance acceptance.'),indent=2))
     cal={'views':views,'color_observations':records,'appearance_mode':'observed_rgb',
         'texture_quality':'coherent_clean','geometry_diagnostics':True,
         'measurement_mesh':{'filename':seed.name,'sha256':hashlib.sha256(seed.read_bytes()).hexdigest()},

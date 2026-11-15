@@ -246,7 +246,7 @@ class AstraResponses:
                     if isinstance(exc,ResponseServiceError):event['transport_attempts'][-1].update(exc.diagnostic())
                     transport_record({'attempt':attempt+1,**event['transport_attempts'][-1]})
                     if not transient or service_retry_exhausted(attempt):raise
-                    print(f'[astra] transient transport failure {type(exc).__name__}; retry {attempt+1} while physics stays paused',flush=True)
+                    print(f'[api] transient transport failure {type(exc).__name__}; retry {attempt+1} while physics stays paused',flush=True)
                     wait_for_service_retry(exc,attempt)
             calls=[item for item in response.output if item.type=='function_call']
             event.update(response_model=response.model,response_id=response.id,
@@ -275,7 +275,7 @@ class AstraResponses:
             # Never serialize SDK exception text, request headers, or keys.
             from runtime.request_budget import BudgetExceeded
             if isinstance(exc,BudgetExceeded):raise
-            raise RuntimeError(f"Astra request failed ({event['error_type']}, HTTP {event['http_status']})") from None
+            raise RuntimeError(f"Model request failed ({event['error_type']}, HTTP {event['http_status']})") from None
         finally:
             event['elapsed_s']=time.monotonic()-start
             with (self.output/'viga_api.jsonl').open('a') as stream:stream.write(json.dumps(event)+'\n')
@@ -584,8 +584,11 @@ async def run_viga(output: Path, calibration: dict, *, key: str, endpoint: str,
                 system+='It preserves geometry and reprojects ALL currently accepted RGB-D records onto selected already-triangulated meshes, with measured-depth/visibility/robot vetoes. '
                 system+='selection="projected_resolution" additionally selects frontal high-resolution measured texels from full acquired images; no manually selected regions. '
                 system+='selection="global_coherent" applies bounded alpha-expansion to the same visible-source label energy after local optimization. It can reduce fragmented source switches while retaining every depth/mask/robot veto; it cannot correct wrong correspondence or missing photographs. '
+                system+='For explicitly registered RGB-D records, selection="depth_coherent" lets supported held photographs compete with pregrasp photographs using projected resolution and registration confidence, without the legacy hard pregrasp-source preference. It retains the same depth, mask, self/robot visibility and colour-consensus checks. Evaluate the resulting pairs: freeing source choice does not guarantee a continuous marking or eliminate illumination differences. '
+                system+='For a global coherent refresh, seam_leveling=True optionally fits bounded additive colour offsets from both photographs at the SAME visible shared 3D edges, and applies them only when held edge samples improve under the existing check. It does not fix geometric correspondence, fill unsupported texels or recover albedo. Inspect local markings and overall photo agreement afterwards. '
                 system+='This is optional and can overwrite prior authored appearance on those meshes; compare the returned render before accepting. '
                 system+='UV coordinates/layer names and material/image bindings are intentionally rebuilt; only geometry/transforms are locked. Do not assert unchanged UV or material inventory. propose_observed_texture returns a checked minimal program for your chosen source patches or global method, with metric texture density estimated from acquired depth/focal length. Equal 8-pixel tiles can undersample a large face and wash out a thin marking even when one correct photo is used. '
+                system+='For a localized fine marking on an existing single-image atlas, native_photo_patch can retain original source pixels and all other used atlas pixels. It still requires inspected source choice, depth/mask/visibility support, low projective distortion and unused storage, and may leave unsupported faces unchanged. Check its resulting pair and boundaries; successful execution is not appearance acceptance. '
                 system+='For a LOCAL marking, prefer one clear source rather than switching photographs across its stroke: optional source_patches=[{"observation_index":i,"roi_xyxy_1000":[x0,y0,x1,y1]}] restricts photo paint to up to four inspected acquired rectangles; use selection="coherent". '
                 system+='These coordinates refer to full raw frames and the catalog, not review-view IDs. Outside supported photo-patch projections the existing appearance is retained (portable bake may resample it). '
                 system+='If a global refresh leaves a local line/label broken, inspect a clear native source and test a LOCAL source patch before repeating that same global refresh. A synthetic noise field or invented text is not recovery of an observed marking. '
@@ -676,6 +679,16 @@ async def run_viga(output: Path, calibration: dict, *, key: str, endpoint: str,
                             'critical_ambiguity':{'type':'boolean','description':'True only if unresolved ambiguity materially affects identity, geometry, dimensions or functional features; a small hidden contact patch alone is not critical.'},
                             'inferred_regions':{'type':'array','items':{'type':'string'},'description':'Name inferred regions, using exactly the part names of unseen/occluded checks.'},
                             'reason':{'type':'string'}}},
+                    c2_edit_candidates={'type':'array','maxItems':8,
+                        'description':'Optional evidence-gated edit proposals for C2. Include only bounded operators that can express a named visible defect; predicted_gain is a relative local estimate, not a success claim. Set operator_supported false when the tool cannot represent the defect.',
+                        'items':{'type':'object','additionalProperties':False,'required':['name','predicted_gain','cost','feasible','operator_supported'],
+                            'properties':{'name':{'type':'string'},'predicted_gain':{'type':'number','minimum':0},'cost':{'type':'number','exclusiveMinimum':0},
+                                'feasible':{'type':'boolean'},'operator_supported':{'type':'boolean'}}}},
+                    c2_acquire_candidates={'type':'array','maxItems':16,
+                        'description':'Optional C2 view proposals. The physical executor must still replace feasible/overlap with measured endpoint and registration checks before moving; do not treat a proposal as an acquired view.',
+                        'items':{'type':'object','additionalProperties':False,'required':['name','expected_gain','cost','overlap','feasible'],
+                            'properties':{'name':{'type':'string'},'expected_gain':{'type':'number','minimum':0},'cost':{'type':'number','exclusiveMinimum':0},
+                                'overlap':{'type':'number','minimum':0,'maximum':1},'feasible':{'type':'boolean'}}}},
                     complete={'type':'boolean','description':'True only when sufficient evidence supports complete object geometry and appearance.'},
                     next_view={'type':'object','additionalProperties':False,'required':['azimuth_deg','elevation_deg','distance_m','holding_tilt_deg','holding_yaw_deg','reason'],
                         'properties':{'azimuth_deg':{'type':'number'},'elevation_deg':{'type':'number'},'distance_m':{'type':'number'},'holding_tilt_deg':{'type':'number','description':'Absolute left-hand WORLD Y tilt relative to initial grasp, in [-90,75] degrees. Evaluate the view against the CURRENT estimated object rotation; tilt sign alone does not identify the back. Every path requires local IK, collision and visibility checks.'},'holding_yaw_deg':{'type':'number','description':'Absolute WORLD Z holding yaw in [-100,100], applied after Y tilt. Must be 0 if holding_yaw_supported is false.'},'reason':{'type':'string'}}})
@@ -720,7 +733,9 @@ async def run_viga(output: Path, calibration: dict, *, key: str, endpoint: str,
                         tools.append(tool_schema('propose_observed_texture',
                             'Prepare a minimal photo-edit program for execute_and_evaluate. Requires an appearance contract. Choose a clear inspected acquired source and a local rectangle for a damaged marking; use an empty patch list only for an intentional global refresh. Validates names and source ROI, but does not edit or approve the asset. UV and materials may change; geometry remains guarded.',
                             {'object_names':{'type':'array','minItems':1,'items':{'type':'string'}},
-                             'selection':{'type':'string','enum':['coherent','projected_resolution','global_coherent']},
+                             'selection':{'type':'string','enum':['coherent','projected_resolution','global_coherent','depth_coherent','native_photo_patch'],
+                                'description':'native_photo_patch directly appends original pixels to unused space in the current single-image atlas for explicit local rectangles. It avoids rebaking other regions but needs fully measured depth/mask support, low projective distortion and free atlas space. It may decline unsupported triangles; inspect the result. depth_coherent requires registered RGB-D for every source and lets closer supported held views compete with pregrasp views through projected resolution/confidence and coherent labels; all depth/visibility vetoes remain. coherent/global_coherent retain the legacy hard clean-source priority; projected_resolution overrides individual supported texels by projected resolution. Global refreshes rebake appearance and need comparison against existing views.'},
+                             'seam_leveling':{'type':'boolean','description':'Optional bounded cross-source colour offsets using shared 3D edge samples; only for coherent/global_coherent/depth_coherent with an empty patch list. Keep false for native patches and projected_resolution. It preserves image high-frequency content but cannot correct misaligned markings; independent whole-image regression checks still apply.'},
                              'source_patches':{'type':'array','maxItems':4,'items':{'type':'object','additionalProperties':False,
                                 'required':['observation_index','roi_xyxy_1000'],
                                 'properties':{'observation_index':{'type':'integer','minimum':0},
@@ -905,7 +920,14 @@ async def run_viga(output: Path, calibration: dict, *, key: str, endpoint: str,
                     if previous_audit.exists():contract['reference_signature']=json.loads(previous_audit.read_text()).get('after_signature')
                 calibration['edit_contract']=contract
                 (output/'inputs/cameras.json').write_text(json.dumps(calibration,indent=2))
+                refresh_path=output/'observed_texture_refresh.json'
+                refresh_before=refresh_path.stat().st_mtime_ns if refresh_path.exists() else None
                 result=await asyncio.to_thread(executor.execute,arguments['code'])
+                # The portable exporter writes a different texture_report.
+                # Preserve this execution's measured-photo audit before a
+                # possible rollback restores an older accepted asset.
+                photo_refresh=(json.loads(refresh_path.read_text())
+                    if refresh_path.exists() and refresh_path.stat().st_mtime_ns!=refresh_before else None)
                 answer=result['output']
                 if not answer.get('image'):restore_accepted_asset()
                 audit_path=output/'edit_contract.json'
@@ -957,7 +979,8 @@ async def run_viga(output: Path, calibration: dict, *, key: str, endpoint: str,
                     if contract.get('stage')=='appearance' and session['accepted_execution'] is not None:
                         from geometry.appearance_regression import appearance_edit_guard
                         appearance_guard=await asyncio.to_thread(appearance_edit_guard,
-                            output/'inputs',calibration['views'],session['latest_images'],answer['image'])
+                            output/'inputs',calibration['views'],session['latest_images'],answer['image'],
+                            anchor_images=session.get('appearance_anchor_images'))
                         (checkpoint/'appearance_edit_guard.json').write_text(json.dumps(appearance_guard,indent=2))
                         accepted=accepted and appearance_guard['accepted']
                     rgb_support=None;support_preserved=True
@@ -995,6 +1018,11 @@ async def run_viga(output: Path, calibration: dict, *, key: str, endpoint: str,
                         for path in session['latest_images']})
                     from policy.verification_evidence import geometry_signature
                     session['accepted_geometry_signature']=geometry_signature(output/'mesh.ply')
+                    from geometry.appearance_regression import ensure_appearance_anchor
+                    session['appearance_anchor_images']=await asyncio.to_thread(ensure_appearance_anchor,
+                        output/'appearance_anchors',output/'inputs',calibration['views'],session['latest_images'],
+                        session['accepted_geometry_signature'],json.loads((output/'render_protocol.json').read_text()),
+                        previous_anchor_root=calibration.get('_appearance_anchor_source'))
                     if session['grouping_requested']:
                         from policy.grouping_feedback import partition_signature
                         session['accepted_partition_signature']=partition_signature(output/'editable_geometry.npz')
@@ -1008,6 +1036,8 @@ async def run_viga(output: Path, calibration: dict, *, key: str, endpoint: str,
                             from policy.visual_context import checkpoint_for_model
                             answer['text'][0]+='\nEditable checkpoint (losslessly grouped): '+json.dumps(checkpoint_for_model(json.loads(state.read_text())),separators=(',',':'))
                     answer['text'][0]+='\nObserved clean-view fit (no GT): '+json.dumps(view_fits)+'. Checkpoint retained='+str(accepted)+'. This regression guard is NOT a quality pass. Correct visible asymmetric geometry before seeking unseen surfaces.'
+                    if photo_refresh is not None:
+                        answer['text'][0]+='\nPhoto projection attempted in this execution (retained='+str(accepted)+'): '+json.dumps(photo_refresh)+'. Partial face updates do not establish complete patch repair. Inspect unsupported regions and the current native appearance pair before choosing another source or requesting a new photo.'
                     if appearance_guard is not None:
                         concise={k:v for k,v in appearance_guard.items() if k!='views'}
                         concise['views']=[{k:v for k,v in r.items() if k!='blocks'} for r in appearance_guard['views']]

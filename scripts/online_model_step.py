@@ -93,6 +93,8 @@ def prepare_geometry_context(source,output,calibration,backend,previous_code,pre
                 'sha256':hashlib.sha256(destination.read_bytes()).hexdigest(),
                 'source':'Previous accepted Blender asset, including geometry, UVs, materials and object transforms'}
             calibration['previous_code_is_context']=True;retained=True
+            if (Path(previous_mesh).parent/'appearance_anchors').is_dir():
+                calibration['_appearance_anchor_source']=str(Path(previous_mesh).parent/'appearance_anchors')
             calibration['task_instruction']=calibration.get('task_instruction','')+' Each execution loads the previous ACCEPTED Blender asset, with its object names, transforms, UVs and materials. Previous code is historical context; do not execute it again. Write an edit program relative to the latest accepted checkpoint. Inspect current renders and existing objects before changing them.'
         else:calibration['retained_scene_status']='legacy_checkpoint_unavailable; Blender material state cannot be restored'
     if backend=='code':
@@ -181,9 +183,11 @@ def main():
                        'src/policy/measured_planar_tool.py','src/geometry/measured_planar_edit.py',
                        'src/policy/measured_cylinder_tool.py','src/geometry/measured_cylinder.py',
                        'src/policy/acquired_image_tool.py','src/geometry/texture_graphcut.py','scripts/optimize_texture_labels.py'])
-    code_files.extend(['src/geometry/local_edit_evidence.py','src/policy/local_edit_tool.py',
+    code_files.extend(['src/geometry/local_edit_evidence.py','src/policy/local_edit_tool.py','src/geometry/completion_diagnostics.py',
                        'src/policy/appearance_pair_tool.py','scripts/blender_render_acquired_view.py',
                        'src/policy/online_edit_views.py','src/motion/edit_conditioned_views.py','src/motion/edit_decision.py'])
+    code_files.extend(['src/geometry/native_photo_patch.py','scripts/blender_native_photo_patch.py',
+                       'src/geometry/retained_texture_atlas.py'])
     code_snapshot=a.output/'source_snapshot';code_snapshot.mkdir(exist_ok=True)
     hashes={}
     for relative in code_files:

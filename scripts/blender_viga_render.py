@@ -163,6 +163,12 @@ def run():
     sys.path.insert(0,str(Path(__file__).parent))
     from blender_solid_tools import scene_geometry_signature
     contract=calibration.get('edit_contract',{'stage':'inspection'})
+    if calibration.get('observed_component_groups'):
+        def apply_observed_component_groups():
+            if contract.get('stage')!='grouping':raise ValueError('Component assignment requires grouping contract')
+            from blender_observed_groups import apply_groups
+            return apply_groups(calibration['observed_component_groups'],Path(calibration_path).parent,save_path.parent)
+        namespace['apply_observed_component_groups']=apply_observed_component_groups
     if calibration.get('measured_planar_edits'):
         def apply_measured_planar_edit(plan_id):
             import hashlib
@@ -215,15 +221,18 @@ def run():
         namespace['apply_local_depth_edit']=apply_local_depth_edit
     records=calibration.get('measured_completion_observations')
     if records and not calibration.get('measured_partition_requested'):
-        def refresh_observed_texture(object_names, selection='coherent', source_patches=None, atlas_texel_m=None):
+        def refresh_observed_texture(object_names, selection='coherent', source_patches=None, atlas_texel_m=None, seam_leveling=False):
             """Explicit Agent operation; never overwrite materials implicitly."""
             import hashlib
             import numpy as np
             from blender_observed_texture import bake_observed_texture
+            from sensing.measurement_validity import depth_pose_rejected
             if contract.get('stage')!='appearance':
                 raise ValueError('Observed texture refresh requires an appearance-only edit contract')
-            if selection not in ('coherent','projected_resolution','global_coherent'):
+            if selection not in ('coherent','projected_resolution','global_coherent','depth_coherent','native_photo_patch'):
                 raise ValueError('Unknown observed texture selection')
+            if type(seam_leveling) is not bool or (seam_leveling and (selection not in ('coherent','global_coherent','depth_coherent') or source_patches)):
+                raise ValueError('Seam leveling requires a global coherent source assignment')
             if not isinstance(object_names,(list,tuple)) or not object_names or len(set(object_names))!=len(object_names):
                 raise ValueError('Specify nonempty unique existing mesh object names')
             objects=[bpy.data.objects.get(name) for name in object_names]
@@ -233,7 +242,7 @@ def run():
             directory=save_path.parent/'observed_texture_refresh';directory.mkdir(exist_ok=True)
             texture_records=records
             if source_patches is not None:
-                if selection!='coherent' or not isinstance(source_patches,(list,tuple)) or not 1<=len(source_patches)<=4:
+                if selection not in ('coherent','native_photo_patch') or not isinstance(source_patches,(list,tuple)) or not 1<=len(source_patches)<=4:
                     raise ValueError('Local source patches require coherent selection and one to four acquired rectangles')
                 texture_records=[]
                 for n,patch in enumerate(source_patches):
@@ -242,7 +251,7 @@ def run():
                     if type(index) is not int or not 0<=index<len(records) or roi.shape!=(4,) or not np.isfinite(roi).all() or np.any(roi<0) or np.any(roi>1000) or np.any(roi[2:]<=roi[:2]):
                         raise ValueError('Invalid acquired source patch')
                     row=dict(records[index])
-                    if row.get('registration_valid') is False or not row.get('depth_npy'):raise ValueError('Local photo paint requires registered depth')
+                    if depth_pose_rejected(row) or not row.get('depth_npy'):raise ValueError('Local photo paint requires registered depth')
                     mask=np.load(row['mask_npy']).astype(bool);h,w=mask.shape
                     xy=roi*np.array([w,h,w,h])/1000
                     x0,y0=np.floor(xy[:2]).astype(int);x1,y1=np.ceil(xy[2:]).astype(int)
@@ -251,21 +260,38 @@ def run():
                     path=directory/f'patch_{n}_mask.npy';np.save(path,mask)
                     row.update(mask_npy=str(path.resolve()),mask_source='Agent-selected acquired RGB patch intersected with original target mask')
                     texture_records.append(row)
+            if selection=='depth_coherent':
+                from geometry.rgb_texture_selection import depth_coherent_records
+                texture_records=depth_coherent_records(texture_records)
             anchors=None
             if selection=='projected_resolution':
                 entries=[]
                 for i,row in enumerate(records):
-                    if row.get('registration_valid') is False or not row.get('depth_npy'):continue
+                    if depth_pose_rejected(row) or not row.get('depth_npy'):continue
                     h,w=np.load(row['mask_npy'],mmap_mode='r').shape
                     entries.append(dict(source_index=i,box_xyxy=[0,0,w,h],minimum_facing=.6,
                         selection_policy='projected_resolution',texel_priority=True))
                 anchors=dict(anchors=entries,manual_pixel_regions=False,GT_read=False,
                     scope='Full acquired image sources; existing measured-depth, first-hit and robot vetoes retained.')
-            report=bake_observed_texture(objects,texture_records,directory,quality='coherent_clean',source_anchor_plan=anchors,atlas_texel_m=atlas_texel_m,
-                label_optimizer='alpha_expansion' if selection=='global_coherent' else None)
+            if selection=='native_photo_patch':
+                from blender_native_photo_patch import apply_native_photo_patches
+                report=apply_native_photo_patches(objects,records,source_patches,directory)
+                density=dict(source='native_source_pixels_no_metric_rebake',atlas_texel_m=None)
+            else:
+                from geometry.texture_sampling import resolve_texture_spacing
+                density=resolve_texture_spacing(texture_records,atlas_texel_m)
+                atlas_texel_m=density['atlas_texel_m']
+                report=bake_observed_texture(objects,texture_records,directory,quality='coherent_clean',source_anchor_plan=anchors,atlas_texel_m=atlas_texel_m,
+                    label_optimizer='alpha_expansion' if selection in ('global_coherent','depth_coherent') else None,
+                    seam_leveling=seam_leveling)
             if scene_geometry_signature()!=original:raise ValueError('Texture refresh changed geometry')
             audit=dict(explicit_generated_code_call=True,selection=selection,object_names=list(object_names),
                 acquired_records=len(records),texture_records_used=len(texture_records),source_patches=source_patches,atlas_texel_m=atlas_texel_m,
+                texture_spacing_resolution=density,seam_leveling_requested=seam_leveling,
+                source_priority_policy=('registered_RGBD_soft_confidence_without_hard_pregrasp_priority'
+                    if selection=='depth_coherent' else 'explicit_source_rectangles' if selection=='native_photo_patch'
+                    else 'per_texel_projected_resolution_with_legacy_fallback' if selection=='projected_resolution'
+                    else 'existing_clean_source_priority'),
                 source_RGB_sha256=[hashlib.sha256(Path(r['rgb']).read_bytes()).hexdigest() for r in texture_records],
                 geometry_unchanged=True,GT_read=False,API_calls=0,texture_report=report,
                 scope='Agent-requested measured RGB projection. Existing illumination remains in RGB; no intrinsic albedo or independent quality claim. Unassigned pixels retain prior appearance.')
@@ -376,12 +402,18 @@ def run():
         constant_export=portable_constant_materials(meshes,save_path.parent,allow_uv_image=True)
         if constant_export:checkpoint_state['scope']='Editable native shader/geometry scene; portable mesh and audit renders carry exact constant colors and an existing direct UV image without rebuilding an atlas.'
     atlas_export=calibration.get('appearance_mode')=='observed_rgb' or (bake_authored and not constant_export)
+    retained_atlas_export=False
+    if bake_authored and not constant_export:
+        from blender_observed_texture import portable_authored_metric_atlas
+        retained_atlas_export=portable_authored_metric_atlas(meshes,save_path.parent)
+        if retained_atlas_export:
+            checkpoint_state['scope']='Editable native scene retained; portable shader colors baked in the verified original metric atlas, preserving UVs and resolution.'
     if calibration.get('appearance_transfer'):
         if bake_authored or atlas_export:raise ValueError('Appearance transfer cannot also rebake materials')
         from blender_observed_texture import transfer_surface_appearance
         transfer_surface_appearance(meshes,calibration['appearance_transfer'],save_path.parent)
         atlas_export=True
-    elif atlas_export:
+    elif atlas_export and not retained_atlas_export:
         sys.path.insert(0,str(Path(__file__).parent))
         from blender_observed_texture import bake_observed_texture
         bpy.context.view_layer.update()
@@ -469,7 +501,7 @@ def run():
         if views:set_view(views[0])
     if not bake_authored:bpy.ops.wm.save_as_mainfile(filepath=str(save_path))
     render_path.mkdir(parents=True,exist_ok=True)
-    if calibration.get('measured_partition_requested'):
+    if calibration.get('measured_partition_requested') or calibration.get('grouping_diagnostics'):
         import colorsys
         grouping_path=render_path/'grouping';grouping_path.mkdir(exist_ok=True)
         grouping_legend=[]
@@ -501,7 +533,7 @@ def run():
             scene.render.filepath=str(geometry_path/f"view_{view['id']}.png")
             bpy.ops.render.render(write_still=True)
             scene.render.engine=previous_engine
-        if calibration.get('measured_partition_requested'):
+        if calibration.get('measured_partition_requested') or calibration.get('grouping_diagnostics'):
             previous_engine=scene.render.engine;scene.render.engine='BLENDER_WORKBENCH'
             previous_colors={obj.name:tuple(obj.color) for obj in meshes}
             for row in grouping_legend:bpy.data.objects[row['object_name']].color=(*row['display_rgb'],1)

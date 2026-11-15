@@ -39,6 +39,19 @@ async def review_initial_checkpoint(verifier, generator, session, baseline, outp
 
 def next_evidence_action(feedback,same_evidence_edits=0,edit_budget=1):
     """A bounded editor failure must not silently become another robot view."""
+    # Newer verifiers may provide an explicit C2 action contract.  Use it when
+    # present; legacy feedback without candidates keeps the historical bounded
+    # dispatch below for replay compatibility.
+    if feedback and (feedback.get('c2_edit_candidates') is not None
+                     or feedback.get('c2_acquire_candidates') is not None
+                     or feedback.get('defect_inventory') is not None):
+        from policy.c2_decision import choose_c2_action
+        decision=choose_c2_action(feedback,
+            edit_candidates=feedback.get('c2_edit_candidates',()),
+            acquire_candidates=feedback.get('c2_acquire_candidates',()),
+            edit_budget_remaining=max(0,edit_budget-same_evidence_edits))
+        feedback['_c2_decision']=decision
+        return decision['action']
     if modeling_finished(feedback):return 'finish'
     if not feedback:return 'acquire'
     if feedback.get('observation_review_required') or feedback.get('candidate_review_required'):return 'stop'

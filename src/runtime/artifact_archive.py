@@ -32,9 +32,15 @@ def validate_moves(root, moves):
     for proc in Path('/proc').glob('[0-9]*'):
         try:args=(proc/'cmdline').read_bytes().replace(b'\0',b' ').decode(errors='replace')
         except (OSError,PermissionError):continue
-        if proc.name==str(os.getpid()):continue
-        if any(str(source) in args for source in sources):
+        if proc.name!=str(os.getpid()) and any(str(source) in args for source in sources):
             raise ValueError('Live process references an archive source: PID '+proc.name)
+        # A relative script path does not contain its absolute log path.
+        # Check open descriptors too, including our own, before any rename.
+        for fd in (proc/'fd').glob('*'):
+            try:target=os.readlink(fd)
+            except (OSError,PermissionError):continue
+            if any(target==str(source) or target.startswith(str(source)+os.sep) for source in sources):
+                raise ValueError('Open file belongs to an archive source: PID '+proc.name)
     return list(zip(sources,targets))
 
 

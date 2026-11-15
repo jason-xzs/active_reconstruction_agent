@@ -1,7 +1,22 @@
 """Verified full-resolution RGB packages for the explicit Procedura-MV adapter."""
 import hashlib,json,shutil
 from pathlib import Path
-from PIL import Image
+from PIL import Image,ImageDraw
+
+
+def reference_montage(views,inputs,tile_size=320):
+    """Index thumbnails only; native images and their intrinsics stay intact."""
+    if not views:raise ValueError('No reference views')
+    cols=min(len(views),4);header=25
+    sheet=Image.new('RGB',(cols*tile_size,((len(views)+cols-1)//cols)*(tile_size+header)),'white')
+    draw=ImageDraw.Draw(sheet)
+    for i,view in enumerate(views):
+        x=(i%cols)*tile_size;y=(i//cols)*(tile_size+header)
+        with Image.open(Path(inputs)/view['image']) as image:
+            thumbnail=image.convert('RGB');thumbnail.thumbnail((tile_size,tile_size),Image.Resampling.LANCZOS)
+        sheet.paste(thumbnail,(x+(tile_size-thumbnail.width)//2,y+header+(tile_size-thumbnail.height)//2))
+        draw.text((x+4,y+4),f'RGB view {i} ({view.get("phase","fixture")})',fill='black')
+    return sheet
 
 
 def fixture_pose_provenance(calibration):

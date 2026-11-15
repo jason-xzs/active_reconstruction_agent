@@ -15,10 +15,13 @@ from skimage.measure import marching_cubes
 import trimesh
 
 
-def load_observations(path: str | Path) -> list[dict]:
+def load_observations(path: str | Path, *, include_manipulation_only=False) -> list[dict]:
     from runtime.result_paths import resolve_artifact, resolve_record_paths
     path = resolve_artifact(path)
     records = [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
+    if not include_manipulation_only:
+        from runtime.observation_roles import reconstruction_records
+        records = reconstruction_records(records)
     return [resolve_record_paths(record,path.parent) for record in records]
 
 

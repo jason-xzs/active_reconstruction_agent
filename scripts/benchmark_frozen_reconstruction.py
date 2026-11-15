@@ -26,21 +26,80 @@ def camera_matrix(view):
 
 def valid_depth_records(calibration):
     from sensing.measured_depth import measurement_pose_allowed
+    from sensing.measurement_validity import depth_pose_rejected
     return [r for r in calibration['color_observations'] if r.get('depth_npy') and
-            r.get('registration_valid') is not False and measurement_pose_allowed(r) and
+            not depth_pose_rejected(r) and measurement_pose_allowed(r) and
             (r.get('phase')=='pregrasp' or r.get('registration_valid') is True)]
 
 
-def masked_depth(record):
+def _world_points(record, depth, mask):
+    """Return masked depth pixels in the world frame for envelope fitting."""
+    y, x = np.where(mask)
+    if not len(x):
+        return np.empty((0, 3), dtype=float)
+    fx, fy, cx, cy = record['intrinsics']
+    d = depth[y, x]
+    pc = np.c_[(x - cx) * d / fx, (y - cy) * d / fy, d]
+    camera = transform(record['camera_pos_xyz'], record['camera_quat_wxyz'])
+    return pc @ camera[:3, :3].T + camera[:3, 3]
+
+
+def observed_object_envelope(records):
+    """Infer a conservative object-frame depth envelope from clean bootstrap RGB-D.
+
+    The simulator does not expose semantic masks or CAD to reconstruction. A
+    top-camera pre-grasp mask is nevertheless an independent RGB observation
+    of the object before either arm enters the scene. Its robust extent gives
+    a bounded foreground gate for later frames; this removes distant robot or
+    table pixels without assuming an asset-specific shape.
+    """
+    extents = []
+    for record in records:
+        if record.get('camera') != 'top' or record.get('phase') != 'pregrasp':
+            continue
+        if not all(record.get(k) for k in ('depth_npy', 'mask_npy', 'object_pos_xyz')):
+            continue
+        depth = np.load(record['depth_npy']).astype(np.float32)
+        mask = np.load(record['mask_npy']).astype(bool)
+        mask &= np.isfinite(depth) & (depth > .03) & (depth < 4.)
+        world = _world_points(record, depth, mask)
+        if len(world) < 64:
+            continue
+        centre = np.asarray(record['object_pos_xyz'], float)
+        distances = np.abs(world - centre[None, :])
+        # Percentiles reject a few table/segmentation outliers while retaining
+        # thin object extremities. Add a fixed metric margin for tracking and
+        # mask erosion uncertainty; never use the reference mesh here.
+        extents.append(np.percentile(distances, 99.5, axis=0) + .02)
+    if not extents:
+        return None
+    envelope = np.max(np.asarray(extents), axis=0)
+    # Keep a useful generic upper bound for unusually large registered assets;
+    # this is only a foreground gate, not a completion prior.
+    return np.clip(envelope, .04, .35).tolist()
+
+
+def masked_depth(record, object_envelope=None):
     """Fixed measured-depth validity, mask erosion and known robot exclusion."""
     import cv2
     from geometry.robot_visibility import GripperVisibility
     depth=np.load(record['depth_npy']).astype(np.float32);mask=np.load(record['mask_npy']).astype(bool)
     mask=cv2.erode((mask&np.isfinite(depth)&(depth>.03)&(depth<4)).astype(np.uint8),np.ones((5,5),np.uint8)).astype(bool)
-    if record.get('robot_grippers') and mask.any():
-        y,x=np.where(mask);d=depth[y,x];fx,fy,cx,cy=record['intrinsics'];pc=np.c_[(x-cx)*d/fx,(y-cy)*d/fy,d]
-        camera=transform(record['camera_pos_xyz'],record['camera_quat_wxyz']);world=pc@camera[:3,:3].T+camera[:3,3]
-        mask[y,x]&=GripperVisibility(record).unoccluded(camera[:3,3],world)&(world[:,2]>.751)
+    if mask.any():
+        y, x = np.where(mask)
+        d = depth[y, x]
+        fx, fy, cx, cy = record['intrinsics']
+        pc = np.c_[(x-cx)*d/fx, (y-cy)*d/fy, d]
+        camera = transform(record['camera_pos_xyz'], record['camera_quat_wxyz'])
+        world = pc @ camera[:3,:3].T + camera[:3,3]
+        keep = world[:,2] > .751
+        if record.get('robot_grippers'):
+            keep &= GripperVisibility(record).unoccluded(camera[:3,3], world)
+        if object_envelope is not None and record.get('object_pos_xyz') and record.get('object_quat_wxyz'):
+            object_from_world = np.linalg.inv(transform(record['object_pos_xyz'], record['object_quat_wxyz']))
+            local = world @ object_from_world[:3,:3].T + object_from_world[:3,3]
+            keep &= np.all(np.abs(local) <= np.asarray(object_envelope)[None,:], axis=1)
+        mask[y, x] &= keep
     depth[~mask]=0
     return depth
 
@@ -58,9 +117,10 @@ def tsdf(calibration,out,method,voxel):
     import open3d as o3d
     volume=o3d.pipelines.integration.ScalableTSDFVolume(voxel_length=voxel,sdf_trunc=4*voxel,
         color_type=o3d.pipelines.integration.TSDFVolumeColorType.RGB8,depth_sampling_stride=1)
+    object_envelope = observed_object_envelope(records)
     valid_counts=[]
     for i,r in enumerate(records):
-        depth=masked_depth(r);rgb=np.asarray(Image.open(r['rgb']).convert('RGB'));h,w=depth.shape;fx,fy,cx,cy=r['intrinsics']
+        depth=masked_depth(r, object_envelope);rgb=np.asarray(Image.open(r['rgb']).convert('RGB'));h,w=depth.shape;fx,fy,cx,cy=r['intrinsics']
         local=np.linalg.inv(transform(r['object_pos_xyz'],r['object_quat_wxyz']))@transform(r['camera_pos_xyz'],r['camera_quat_wxyz'])
         rgbd=o3d.geometry.RGBDImage.create_from_color_and_depth(o3d.geometry.Image(rgb.copy()),o3d.geometry.Image(depth),depth_scale=1,depth_trunc=4,convert_rgb_to_intensity=False)
         volume.integrate(rgbd,o3d.camera.PinholeCameraIntrinsic(w,h,fx,fy,cx,cy),np.linalg.inv(local))
@@ -70,7 +130,8 @@ def tsdf(calibration,out,method,voxel):
     mesh=trimesh.Trimesh(np.asarray(native.vertices),np.asarray(native.triangles),vertex_colors=(np.asarray(native.vertex_colors)*255).clip(0,255).astype(np.uint8),process=False)
     return mesh,dict(method='Open3D ScalableTSDFVolume',version=o3d.__version__,voxel_m=voxel,truncation_m=4*voxel,
         input_records=inputs,views=len(records),valid_depth_pixels=valid_counts,sensor_depth_used=True,
-        preprocessing='Predicted masks eroded by 2 pixels; finite depth 0.03–4 m; known gripper visibility and calibrated table exclusion. No project component or generated-geometry filter.',
+        preprocessing='Predicted masks eroded by 2 pixels; finite depth 0.03–4 m; known gripper visibility, calibrated table exclusion, and a robust object-frame envelope inferred only from top pre-grasp RGB-D masks. No project component or generated-geometry filter.',
+        object_envelope_m=object_envelope,
         unknown_space_filled=False,depth_sampling_stride=1)
 
 

@@ -4,6 +4,7 @@ Inspired by MVS-Texturing's outlier costs and adjacent-face labels. This small
 NumPy implementation is not its mapMAP solver or intrinsic-material recovery.
 """
 import numpy as np
+from sensing.measurement_validity import is_initial_depth_anchor,depth_pose_rejected
 
 
 def sample_repeat_image(image, uv):
@@ -20,7 +21,44 @@ def sample_repeat_image(image, uv):
 
 def texture_observation_allowed(record):
     """An explicitly rejected registration cannot supply measured appearance."""
-    return record.get('registration_valid') is not False
+    return not depth_pose_rejected(record)
+
+
+def depth_coherent_records(records):
+    """Explicit alternative to a hard pregrasp-photo priority in RGB-D runs.
+
+    Select recorded RGB-D registration or a measured initial anchor, then retain ordinary confidence,
+    projected resolution, depth, masks and visibility. This does not create an
+    independent pose certificate or remove captured illumination differences.
+    """
+    supported=[(i,r) for i,r in enumerate(records) if r.get('sensor_mode')=='rgbd'
+        and (r.get('registration_valid') is True or is_initial_depth_anchor(r))
+        and r.get('depth_npy') and r.get('target_visible') is not False]
+    if not supported:
+        raise ValueError('Depth-coherent sources require explicitly registered RGB-D records')
+    return [dict(r,clean_geometry_reference=False,
+        original_source_record_index=i,
+        original_clean_geometry_reference=r.get('clean_geometry_reference',r.get('phase')=='pregrasp'),
+        texture_source_policy='registered_RGBD_soft_confidence_without_hard_pregrasp_priority') for i,r in supported]
+
+
+def texture_source_indices(count,source_index,surface_labels=None,texel_sources=None,*,has_depth=False):
+    """Cull only sources whose final label weight would be identically zero.
+
+    Depth-backed unassigned texels remain eligible for every source. Explicit
+    texel overrides have the same precedence as in the original weight gate.
+    This changes computation volume, never visibility or source selection.
+    """
+    if surface_labels is None:return np.arange(count)
+    labels=np.asarray(surface_labels)
+    if labels.shape!=(count,):raise ValueError('Invalid surface-source labels')
+    possible=labels==source_index
+    if has_depth:possible|=labels<0
+    if texel_sources is not None:
+        override=np.asarray(texel_sources)
+        if override.shape!=(count,):raise ValueError('Invalid texel-source overrides')
+        possible=np.where(override>=0,override==source_index,possible)
+    return np.flatnonzero(possible)
 
 
 def measured_reference_correspondence(points,reference,maximum_displacement_m=.002):
@@ -114,6 +152,8 @@ def anchor_face_labels(labels,scores,triangles,data,anchors):
 
 def independent_pose_validation(record):
     """Read the declared modality's certificate, without upgrading a hand prior."""
+    if is_initial_depth_anchor(record):
+        return {'status':'initial_measured_frame_anchor','independent_holdout_pass':False,'modality':'RGB-D'}
     if record.get('registration_valid') is False:
         return {'status':'registration_rejected','independent_holdout_pass':False}
     depth=record.get('RGBD_pose_validation',{})
@@ -121,6 +161,9 @@ def independent_pose_validation(record):
             and depth.get('accepted') is True and depth.get('sensor_depth_used') is True
             and depth.get('GT_used') is False and depth.get('independent_holdout_pass') is True):
         return dict(depth,modality='RGB-D')
+    if record.get('sensor_mode')=='rgbd':
+        return dict(status=depth.get('status','RGBD_certificate_missing_or_not_independently_passed'),
+            independent_holdout_pass=False,modality='RGB-D')
     return dict(record.get('RGB_pose_validation',{'status':'certificate_not_embedded','independent_holdout_pass':False}),modality='RGB')
 
 

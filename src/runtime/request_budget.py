@@ -169,6 +169,9 @@ class RequestReservation:
             row=state['requests'][self.index]
             row.update(status='received' if self.received else 'failed_or_interrupted',
                        reported_tokens=total if valid else None,error_type=kind.__name__ if kind else None)
+            # Keep provider usage, including cache hits, for cost attribution.
+            # A reported total is not the number of newly generated tokens.
+            if usage:row['usage']=usage
             if error is not None and (isinstance(error,urllib.error.HTTPError) or getattr(error,'status_code',None) is not None):
                 from runtime.response_protocol import http_error_diagnostic
                 row['diagnostic']=http_error_diagnostic(error)

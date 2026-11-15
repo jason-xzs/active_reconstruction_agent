@@ -17,7 +17,8 @@ def verify_resume(output, source, model, effort, rounds, frozen, reference, asse
     if meta['episode_status'] not in ('failed', 'prepared'):
         raise ValueError('Resume only a stopped failed/prepared run')
     command = meta.get('command', [])
-    if '--max-steps' in command and command[command.index('--max-steps')+1] != str(rounds):
+    original_budget=meta.get('refinement_total_budget',command[command.index('--max-steps')+1] if '--max-steps' in command else rounds)
+    if int(original_budget) != rounds:
         raise ValueError('Resume refinement budget changed')
     for base, hashes in ((source, meta['source_hashes']), (output, meta['input_files_sha256'])):
         for name, digest in hashes.items():
@@ -49,5 +50,36 @@ def snapshot_attempt(output):
     index=1
     while (parent/str(index)).exists():index+=1
     target=parent/str(index);target.mkdir()
-    for name in ('metadata.json','failure.json','plan.json','procedura_api.jsonl'):
+    for name in ('metadata.json','failure.json','plan.json','procedura_api.jsonl','draft.scad'):
         if (output/name).is_file():shutil.copy2(output/name,target/name)
+    return target
+
+
+def resume_refinement_checkpoint(output, archive, total_budget, previous_completed=0):
+    """Restore only an upstream-accepted SCAD and spend remaining cycles.
+
+    Native Procedura restarts refinement from draft.scad at cycle one. Preserve
+    its interrupted trace, then use the last accepted checkpoint as that seed.
+    No geometry is authored by this adapter and completed cycles are not reset.
+    """
+    output,archive=Path(output),Path(archive)
+    summaries=sorted((output/'_refine_steps').glob('step_*/summary.json'))
+    if not summaries:return None
+    entries=[json.loads(path.read_text()) for path in summaries]
+    if [entry['cycle'] for entry in entries]!=list(range(1,len(entries)+1)):
+        raise ValueError('Nonconsecutive refinement checkpoints')
+    completed=previous_completed+len(entries)
+    remaining=total_budget-completed
+    if remaining<=0:raise ValueError('No refinement cycles remain; do not reset the budget')
+    accepted=[path.parent/'scad.scad' for path,entry in zip(summaries,entries) if entry.get('accepted')]
+    seed=accepted[-1] if accepted else output/'draft.scad'
+    source=seed.read_bytes();seed_relative=str(seed.relative_to(output))
+    if not source.strip():raise ValueError('Empty refinement checkpoint')
+    # Move, rather than overwrite, old numbered steps before upstream restarts.
+    for name in ('_refine_steps','_agent_compiles','_agent_renders'):
+        if (output/name).exists():shutil.move(str(output/name),str(archive/name))
+    (output/'draft.scad').write_bytes(source)
+    return {'completed_cycles':completed,'remaining_cycles':remaining,
+            'seed_checkpoint':seed_relative,'seed_sha256':hashlib.sha256(source).hexdigest(),
+            'archive':str(archive),'interrupted_cycle_repeated':True,
+            'scope':'Checkpoint continuation, not an uninterrupted method run; no generated parts or images changed by adapter'}

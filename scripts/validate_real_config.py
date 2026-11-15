@@ -16,9 +16,14 @@ def inspect_config(path):
         if arm.get('sdk_angle_unit') not in ('rad','deg'):issue('robot.'+name+'.sdk_angle_unit','Declare SDK units and convert to radians')
     cameras=data.get('cameras',{})
     sensor_mode=data.get('sensor_mode','rgb')
-    if sensor_mode not in ('top_rgbd','rgb'):issue('sensor_mode','Expected top_rgbd or rgb')
-    for name,mode in [('top','rgbd' if sensor_mode=='top_rgbd' else 'rgb'),('wrist_left','rgb'),('wrist_right','rgb')]:
+    if sensor_mode not in ('rgbd','top_rgbd','rgb'):issue('sensor_mode','Expected rgbd, top_rgbd or rgb')
+    for name,mode in [('top','rgbd' if sensor_mode in ('rgbd','top_rgbd') else 'rgb'),
+                      ('wrist_left','rgb'),('wrist_right','rgbd' if sensor_mode=='rgbd' else 'rgb')]:
         if cameras.get(name,{}).get('modality')!=mode:issue('cameras.'+name+'.modality','Expected '+mode)
+        if mode=='rgbd':
+            value=cameras.get(name,{}).get('depth_scale_m_per_unit')
+            if isinstance(value,bool) or not isinstance(value,(float,int)) or not math.isfinite(value) or value<=0:
+                issue('cameras.'+name+'.depth_scale_m_per_unit','RGB-D requires a measured positive finite depth scale')
     for name,arm in [('wrist_left','left'),('wrist_right','right')]:
         if cameras.get(name,{}).get('parent_arm')!=arm:issue('cameras.'+name+'.parent_arm','Wrong flange parent')
     # Compare against the template so omitted fields cannot silently pass.
@@ -26,7 +31,7 @@ def inspect_config(path):
     def walk(expected,actual,prefix=''):
         for key,value in expected.items():
             full=f'{prefix}.{key}'.lstrip('.');v=actual.get(key) if isinstance(actual,dict) else None
-            if full=='cameras.top.depth_scale_m_per_unit' and sensor_mode=='rgb':continue
+            if key=='depth_scale_m_per_unit' and prefix.startswith('cameras.') and cameras.get(prefix.split('.')[-1],{}).get('modality')=='rgb':continue
             if isinstance(value,dict):walk(value,v if isinstance(v,dict) else {},full)
             elif value is None and (v is None or v==''):issue(full,'Not configured')
             elif key.endswith('_file') or key=='urdf':
@@ -48,6 +53,8 @@ def inspect_config(path):
                 if v is not None and (not isinstance(v,(float,int)) or not math.isfinite(v) or v<=0):issue(full,'Expected a positive finite value from hardware/calibration')
     walk(template,data)
     return {'configuration_complete':not issues,'issues':issues,'sdk_imported':False,'hardware_connected':False,
+        'mainline_camera_roles':{'grasp':['top','wrist_left'],'reconstruction':['top','wrist_right']},
+        'mainline_depth_contract_satisfied':sensor_mode=='rgbd' and not any(i['field'].startswith(('cameras.','sensor_mode')) for i in issues),
         'motion_implemented':False,'note':'Configuration completeness is not device readiness. The new SDK, checked executor, perception and watchdog still need integration and validation; this command never enables motion.'}
 
 

@@ -20,8 +20,9 @@ def refresh_rendered_cameras(sim,cameras):
 
 
 class PerceptionClient:
-    def __init__(self,output,mode,target):
-        self.output=Path(output);self.mode=mode;self.directory=self.output/'vision';self.directory.mkdir(exist_ok=True)
+    def __init__(self,output,mode,target,*,camera_names=None):
+        self.output=Path(output);self.mode=mode;self.directory=self.output/'vision';self.directory.mkdir(parents=True,exist_ok=True)
+        self.camera_names=frozenset(camera_names) if camera_names is not None else None
         self.sequence=0
         (self.directory/'rgb').mkdir(exist_ok=True);(self.directory/'depth').mkdir(exist_ok=True)
         self.log=(self.directory/'worker.log').open('w')
@@ -80,13 +81,20 @@ class PerceptionClient:
             event.update(status='completed',response=str(response_path.relative_to(self.directory)))
             return result
         except Exception as error:
-            event.update(status='failed',error_type=type(error).__name__)
+            event.update(status='failed',error_type=type(error).__name__,error_reason=str(error)[:400])
+            if 'result' in locals():
+                rejected=responses/f'{sequence:06d}_{packet["op"]}_rejected.json'
+                rejected.write_text(json.dumps(result,indent=2))
+                event['rejected_response']=str(rejected.relative_to(self.directory))
             raise
         finally:
             event['elapsed_s']=time.monotonic()-started
             with (self.directory/'request_index.jsonl').open('a') as stream:stream.write(json.dumps(event)+'\n')
 
     def observe(self,frames,hand_pose,step,phase,opening,ground=False,initialize=False,*,allow_grounding=True):
+        allowed=getattr(self,'camera_names',None)
+        if allowed is not None and any(frame['camera'] not in allowed for frame in frames):
+            raise ValueError('Camera outside perception context; rejected before IPC')
         records=[]
         sequence=self.sequence+1
         for frame in frames:

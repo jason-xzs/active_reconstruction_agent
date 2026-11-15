@@ -42,6 +42,16 @@ class ImagePerception:
         else:model=build_sam2(config['config'],str(checkpoint),device=self.device,apply_postprocessing=False)
         self.predictor=SAM2ImagePredictor(model)
 
+    def pose_support(self,records,masks):
+        # The initial tabletop cloud is a partial surface. After disocclusion,
+        # use the anchored map from PREVIOUS independently accepted packets.
+        # Current-frame points are committed only after this silhouette gate,
+        # so they cannot certify their own pose or segmentation.
+        tracker=getattr(self,'depth_tracker',None)
+        historical=self.mode in ('rgbd','top_rgbd') and tracker is not None
+        points=tracker.reference if historical else self.cloud
+        return pose_visibility(points,self.pose,records,masks),('previously_registered_depth_map' if historical else 'initial_visual_cloud')
+
     def tracking_mask(self,record,rgb,prior,grounding=None):
         temporal=getattr(self,'temporal_masks',None)
         tracked=None
@@ -68,7 +78,7 @@ class ImagePerception:
         tracks are deliberately excluded; this is not a blind pose-box reset.
         """
         temporal=self.temporal_masks
-        if (temporal is None or record['camera'] in temporal.states or self.mode!='rgbd'
+        if (temporal is None or record['camera'] in temporal.states or self.mode not in ('rgbd','top_rgbd')
                 or depth is None or prior is None or self.cloud is None or self.hand_object is not None):return
         from sensing.measured_depth import measured_identity_prompt,verify_measured_identity_mask
         world=self.cloud@prior[:3,:3].T+prior[:3,3]
@@ -113,7 +123,7 @@ class ImagePerception:
         This is explicitly a known-instance continuation, not fresh grounding.
         """
         import hashlib,trimesh
-        if self.mode!='rgbd' or self.temporal_masks is None:raise ValueError('Known depth map requires RGB-D and temporal RGB masks')
+        if self.mode not in ('rgbd','top_rgbd') or self.temporal_masks is None:raise ValueError('Known depth map requires RGB-D and temporal RGB masks')
         model=Path(packet['model']);prior_path=Path(packet['prior']);prior=json.loads(prior_path.read_text())
         evidence=json.loads((model/'measurement_evidence.json').read_text())
         if evidence.get('GT_used') is not False or evidence.get('sensor_depth_used') is not True or prior.get('GT_read') is not False:
@@ -544,6 +554,7 @@ class ImagePerception:
         if independently_grounded:
             for r in records:
                 r['occluded_by_robot']=bool(grounding.get(r['camera'],{}).get('occluded_by_robot',False))
+        current_packet=(records,rgb,masks,scores,depths)
         if self.pose is None:
             if masks[top].sum()<30:
                 if packet.get('initialize'):
@@ -600,7 +611,7 @@ class ImagePerception:
                                 'reason':'Insufficient calibrated RGB stereo and no validated shape hypothesis. Acquire another clean overlapping view; an isolated match cannot bound object height. No grasp/metric pose is authorized yet.',
                                 'reliable_RGB_points':int(unique_stereo_points),'bootstrap_attempts':len(self.initial_packets)}
                 try:
-                    if self.mode=='rgbd':
+                    if self.mode in ('rgbd','top_rgbd'):
                         world,normals,_=surface_packet(records,rgb,masks,depths)
                         if len(world)<200:raise ValueError('Insufficient measured target surface')
                         bounds=np.quantile(world,[.005,.995],axis=0);self.origin=bounds.mean(0)
@@ -621,7 +632,7 @@ class ImagePerception:
                 self.envelope['stereo_surface_samples']=len(sparse_world) if sparse_world is not None else 0
                 self.pose=np.eye(4);self.pose[:3,3]=self.origin;self.cloud=world-self.origin
                 self.initial_surface=surface.copy()
-                if self.mode=='rgbd':self.depth_tracker=DepthSurfaceTracker(world,normals,self.pose)
+                if self.mode in ('rgbd','top_rgbd'):self.depth_tracker=DepthSurfaceTracker(world,normals,self.pose)
                 from sensing.rgb_correspondence import RGBCorrespondence
                 if self.rgb_matcher is None:
                     self.rgb_matcher=RGBCorrespondence(self.device)
@@ -635,15 +646,28 @@ class ImagePerception:
                 coarse=np.median(points,0)
                 if depths[top] is None:coarse[2]=.79
                 return {'initialized':False,'surface_center_xyz':coarse.tolist(),'localization_source':'top_RGBD' if depths[top] is not None else 'RGB_ray_table_plane_prior_for_camera_motion_only','tracking_valid':False,'grounding_calls':self.calls}
+        # A static bootstrap may fit a map from earlier frames, but only the
+        # current synchronized images may be published as this call's result.
+        records,rgb,masks,scores,depths=current_packet
+        top=next(i for i,r in enumerate(records) if r['camera']=='top')
         features=[image_features(im,m) for im,m in zip(rgb,masks)]
-        depth_audit=None;depth_pose=None;depth_points=np.empty((0,3));depth_normals=np.empty((0,3))
-        if self.mode=='rgbd':
+        depth_audit=None;depth_pose=None;depth_points=np.empty((0,3));depth_normals=np.empty((0,3));static_bootstrap=False
+        if self.mode in ('rgbd','top_rgbd'):
             depth_points,depth_normals,_=surface_packet(records,rgb,masks,depths)
         source='calibrated_multiview_initialization' if prior is None else 'visually_validated_hand_prior'
         inliers=0;translation_update=None;episode_audit=None
         use_episode_map=self.mode=='rgb' and phase=='held' and getattr(self,'episode_chain',None) is not None
         if prior is not None:
-            if getattr(self,'depth_tracker',None) is not None:
+            if (self.mode in ('rgbd','top_rgbd') and phase=='pregrasp' and packet.get('initialize')
+                    and self.hand_object is None and self.initial_packets):
+                from sensing.measured_depth import stationary_top_evidence
+                static_audit=stationary_top_evidence(self.initial_packets[0],current_packet)
+                with (self.output/'vision/static_depth_bootstrap.jsonl').open('a') as stream:
+                    stream.write(json.dumps({'step':records[0]['step'],**static_audit})+'\n')
+                if static_audit['accepted']:
+                    depth_pose=np.eye(4);depth_pose[:3,3]=self.origin
+                    depth_audit=static_audit;static_bootstrap=True
+            if depth_pose is None and getattr(self,'depth_tracker',None) is not None:
                 depth_pose,depth_audit=self.depth_tracker.track(depth_points,depth_normals,prior)
             if depth_pose is not None:
                 solution=(depth_pose,depth_audit['correspondences'])
@@ -665,8 +689,14 @@ class ImagePerception:
                     from sensing.rgb_pose_guard import check_innovation
                     if not check_innovation(prior,refined[0])['accepted']:refined=None
                 if refined is not None:self.pose,translation_update=refined
-        support=pose_visibility(self.cloud,self.pose,records,masks)
+        support,visibility_reference=self.pose_support(records,masks)
         visual_ok=any(r['observed_mask_explained_fraction']>.6 and r['pixels']>60 for r in support)
+        if (not visual_ok and independently_grounded and depth_pose is not None
+                and depth_audit.get('accepted') is True and not static_bootstrap):
+            from sensing.measured_depth import registered_map_visibility
+            historical=registered_map_visibility(self.depth_tracker.reference,self.pose,records,masks,depths)
+            depth_audit['historical_visible_map_check']=historical
+            visual_ok=historical['accepted']
         # Independent RGB grounding must also agree with a fitted pose. A large
         # number of feature matches alone must not override failed silhouettes.
         confidence=min(.95,.55+.025*inliers) if visual_ok else 0.
@@ -690,7 +720,7 @@ class ImagePerception:
         # improves metric landmarks; tiny top/left image disparities are weak
         # evidence of depth. Keep the original visually defined object frame.
         if (packet.get('initialize') and prior is not None and self.hand_object is None
-                and phase=='pregrasp' and independently_grounded and visual_ok and self.mode!='rgbd'):
+                and phase=='pregrasp' and independently_grounded and visual_ok and self.mode not in ('rgbd','top_rgbd')):
             self.initial_packets.append((records,rgb,masks,scores,depths))
             static_records,static_rgb,static_masks,_,static_depths=[sum((part[i] for part in self.initial_packets),[]) for i in range(5)]
             learned,audit=self.rgb_matcher.triangulate(static_records,static_rgb,static_masks,self.origin)
@@ -705,20 +735,27 @@ class ImagePerception:
                 'source':'Additional calibrated RGB views before holding-arm contact; fixed initial visual frame',
                 'pairs':audit,'surface_points_world_m':learned.tolist()},indent=2))
         learned_method=self.rgb_matcher.last_method if self.rgb_matcher is not None else None
-        if depth_pose is not None:learned_method='measured_multicamera_RGBD_surface_registration'
+        if depth_pose is not None:learned_method=depth_audit['method']
         if use_episode_map:learned_method='anchored_current_episode_RGB_map' if episode_audit['accepted'] else None
         # Visibility and a hand-propagated pose cannot certify registration.
         registration_valid=bool(visual_ok and source=='visual_tracking' and inliers>=12 and learned_method in (
             'measured_top_RGBD_3D_registration','measured_RGBD_3D_registration','measured_multicamera_RGBD_surface_registration','calibrated_multiview_RGB_registration',
-            'independently_grounded_multiview_RGB_relocalization','RGB_PnP_supported_3D_landmarks'))
+            'independently_grounded_multiview_RGB_relocalization','RGB_PnP_supported_3D_landmarks','measured_static_RGBD_bootstrap'))
         if use_episode_map:registration_valid=bool(visual_ok and episode_audit['accepted'])
         commit_prior=translation_update is not None or learned_method in ('measured_top_RGBD_3D_registration','measured_RGBD_3D_registration','measured_multicamera_RGBD_surface_registration','calibrated_multiview_RGB_registration','RGB_PnP_supported_3D_landmarks')
         if motion_guard:
             from sensing.rgb_pose_guard import may_update_hand_prior
             commit_prior=may_update_hand_prior(learned_method)
         if visual_ok and depth_pose is not None:
-            self.depth_tracker.commit_registered(depth_points,depth_normals,self.pose,depth_audit)
-        if self.mode=='rgbd' and depth_audit is not None:
+            if static_bootstrap:
+                first_records,first_rgb,first_masks,_,first_depths=self.initial_packets[0]
+                initial_points,initial_normals,_=surface_packet(first_records,first_rgb,first_masks,first_depths)
+                self.depth_tracker=DepthSurfaceTracker(np.concatenate([initial_points,depth_points]),
+                    np.concatenate([initial_normals,depth_normals]),self.pose)
+                depth_audit['map_reinitialized_from_stationary_views']=True
+                self.rgb_matcher.add_depth_anchors(records,rgb,masks,depths)
+            else:self.depth_tracker.commit_registered(depth_points,depth_normals,self.pose,depth_audit)
+        if self.mode in ('rgbd','top_rgbd') and depth_audit is not None:
             with (self.output/'vision/depth_registration.jsonl').open('a') as stream:stream.write(json.dumps({'step':records[0]['step'],**depth_audit})+'\n')
         if visual_ok and self.hand_object is not None and commit_prior:
             # Weak monocular depth must not accumulate into a drifting hand-
@@ -739,12 +776,15 @@ class ImagePerception:
                 segmentation_score=score,target_visible=bool(m.sum()>40),object_pose_source=source,
                 tracking_valid=visual_ok,registration_valid=registration_valid,tracking_confidence=confidence,phase=phase,sensor_mode=self.mode)
             if depth_audit is not None:
-                r['RGBD_pose_validation']={**depth_audit,'independent_holdout_pass':bool(registration_valid and depth_audit.get('accepted'))}
+                r['RGBD_pose_validation']={**depth_audit,
+                    'independent_holdout_pass':bool(not static_bootstrap and registration_valid and depth_audit.get('accepted')),
+                    'stationary_bootstrap_pass':bool(static_bootstrap and registration_valid),
+                    'validation_scope':'precontact_fixed_camera_consistency' if static_bootstrap else 'measured_surface_registration'}
             if use_episode_map:
                 r.update(pose_registration_verified=registration_valid,RGB_pose_validation={
                     'status':'current_episode_anchored_map' if registration_valid else 'registration_rejected',
                     'independent_holdout_pass':registration_valid,'correlated_incremental_map':True})
-        if self.mode in ('rgb','rgbd') and phase=='pregrasp' and self.hand_object is None and visual_ok:
+        if self.mode in ('rgb','rgbd','top_rgbd') and phase=='pregrasp' and self.hand_object is None and visual_ok:
             if getattr(self,'target_identity',None) is None:
                 clean=[i for i,(r,m) in enumerate(zip(records,masks)) if not r.get('occluded_by_robot') and m.sum()>80]
                 if clean:
@@ -775,6 +815,7 @@ class ImagePerception:
             'registration_valid':registration_valid,'registration_basis':learned_method if registration_valid else 'insufficient_independent_RGB_registration',
             'current_episode_map':getattr(self,'episode_map_report',None),'episode_map_tracking':episode_audit,
             'feature_inliers':inliers,'map_points':len(self.map_points),'visibility_check':support,
+            'visibility_reference':visibility_reference,
             'grounding_deferred':bool(self.require_ground and not packet.get('allow_grounding',True)),
             'visual_translation_update':translation_update,
             'learned_tracking_method':learned_method,

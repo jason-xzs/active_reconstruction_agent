@@ -3,6 +3,7 @@ from __future__ import annotations
 import json,os,shutil,subprocess,time
 from pathlib import Path
 from runtime.response_protocol import persistent_service_wait
+from runtime.observation_roles import reconstruction_records
 
 ROOT=Path(__file__).resolve().parents[2]
 VIGA_PYTHON=Path(os.environ.get('VIGA_PYTHON','/share/personal/xiangzishang/omnisugar/envs/viga/bin/python'))
@@ -16,7 +17,7 @@ def pending_measurements(modeled,retained,acquired):
     """
     key=lambda r:(r['step'],r['camera'])
     used={key(r) for r in modeled}
-    pending={key(r):r for r in retained+acquired if key(r) not in used}
+    pending={key(r):r for r in reconstruction_records(retained+acquired) if key(r) not in used}
     return list(pending.values())
 
 
@@ -29,6 +30,7 @@ class OnlineReconstructor:
         self.max_rounds=max_rounds
         self.replan=replan
         self.replanned_evidence=set()
+        self.same_evidence_edits={}
 
     def update_for_action(self, records, simulation_step, object_name, *, same_evidence_edit_budget=1):
         """Honor edit/observe/finish before authorizing another physical view.
@@ -39,13 +41,18 @@ class OnlineReconstructor:
         This is not a validated C2 gain prediction.
         """
         from policy.online_generation import next_evidence_action
+        records=reconstruction_records(records)
         if type(same_evidence_edit_budget) is not int or same_evidence_edit_budget<0:
             raise ValueError('Invalid same-evidence edit budget')
-        feedback=self.update(records,simulation_step,object_name)
-        edits=0
+        key=tuple(sorted({(r['step'],r.get('camera','')) for r in records}))
+        modeled_key=tuple(sorted({(r['step'],r.get('camera','')) for r in self.modeled_records}))
+        # Returning after a failed acquisition must not reset the same-photo
+        # edit allowance or pay for another identical initial review.
+        feedback=(self.feedback if self.feedback is not None and key==modeled_key
+                  else self.update(records,simulation_step,object_name))
+        edits=self.same_evidence_edits.get(key,0)
         while True:
             action=next_evidence_action(feedback,edits,same_evidence_edit_budget)
-            key=tuple(sorted((r['step'],r.get('camera','')) for r in records))
             if (action=='stop' and self.replan is not None and key not in self.replanned_evidence
                     and feedback.get('completion_assessment',{}).get('next_action')=='edit'
                     and not any(feedback.get(k) for k in ('observation_review_required','candidate_review_required','grouping_review_required'))
@@ -72,10 +79,12 @@ class OnlineReconstructor:
             if action!='edit':return feedback,action
             feedback=self.update(records,simulation_step,object_name)
             edits+=1
+            self.same_evidence_edits[key]=edits
 
     def update(self, records, simulation_step, object_name):
         if self.max_rounds is not None and self.round >= self.max_rounds:
             raise RuntimeError('model_round_budget_exhausted_before_review_finished')
+        records=reconstruction_records(records)
         records=list({(r['step'],r.get('camera')):r for r in records}.values())
         # Atomically publish only observations already acquired, never future frames.
         temporary=self.output/'observations.tmp'

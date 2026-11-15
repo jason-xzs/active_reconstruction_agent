@@ -9,6 +9,30 @@ GRASP_PHASES = [("approach", 280), ("inspect_grasp", 1800), ("descend", 220), ("
 RECOVERY_PHASES = [("recover_open", 60), ("retreat", 220), ("observe", 120)]
 
 
+def insert_preclosure_recovery(phases, index, close_steps, state, recoveries,
+                              *, enabled=True, grasp_commanded=False):
+    """Retry observation once with open fingers before the same close stage.
+
+    This changes only the schedule. It never certifies a pose or chooses a
+    camera/grasp; the Agent and fresh registration still supply those.
+    """
+    if (not enabled or grasp_commanded or recoveries >= 1
+            or (state.get('tracking_valid') is True
+                and state.get('registration_valid') is True)):
+        return False
+    if phases[index][0] != 'close' or close_steps <= 0:
+        raise ValueError('Preclosure recovery requires an active close stage')
+    phases[index:index + 1] = [('recover_preclosure', 1200), ('close', close_steps)]
+    return True
+
+
+def fingers_open_in_phase(phase, grasp_commanded):
+    return phase in ('home', 'bootstrap', 'park_observer', 'inspect_grasp',
+                     'recover_preclosure', 'approach', 'descend',
+                     'recover_open', 'retreat', 'observe') or (
+                         phase == 'close' and not grasp_commanded)
+
+
 @dataclass
 class GraspAttempts:
     max_attempts: int = 3
@@ -34,11 +58,16 @@ class GraspAttempts:
     def begin(self, candidate: dict) -> None:
         if self.selected is not None or len(self.history) >= self.max_attempts:
             raise RuntimeError("No new grasp attempt is allowed")
-        if candidate.get("policy_source") in ("code_as_policies_astra", "code_as_policies_reused_program"):
+        if candidate.get("policy_source") in ("code_as_policies_astra", "code_as_policies_reused_program", "codex_harness_control_program"):
             import math
             z = candidate["grasp_offset_z"]; xy = candidate["grasp_offset_xy"]
             if len(xy) != 2 or not .045 <= z <= .105 or not all(math.isfinite(v) and abs(v) <= .025 for v in xy):
                 raise ValueError("Generated grasp outside workspace")
+        elif candidate.get("policy_source") == "direct_agent_cartesian":
+            import math
+            z = candidate["grasp_offset_z"]; xy = candidate["grasp_offset_xy"]
+            if len(xy) != 2 or not .02 <= z <= .25 or not all(math.isfinite(v) and abs(v) <= .12 for v in xy):
+                raise ValueError("Direct grasp action outside bounded workspace")
         elif candidate["candidate_id"] not in {c["candidate_id"] for c in self.candidates()}:
             raise ValueError("Invalid or previously failed grasp candidate")
         self.selected = candidate.copy()

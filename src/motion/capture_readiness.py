@@ -11,7 +11,7 @@ class RegistrationMotionGate:
     """
     def __init__(self):
         self.mode='idle';self.last_step=-1;self.last_good=None;self.frozen=None
-        self.good=0;self.bad=0;self.started=None;self.reason=None
+        self.good=0;self.bad=0;self.started=None;self.reason=None;self.return_stable=0
 
     def begin(self,step,registered,joints):
         self.__init__();self.last_step=step
@@ -39,7 +39,18 @@ class RegistrationMotionGate:
 
     def returned(self,step):
         if self.mode!='returning':raise ValueError('No return requested')
-        self.mode='verify';self.good=self.bad=0;self.last_step=step
+        self.mode='verify';self.good=self.bad=self.return_stable=0;self.last_step=step
+
+    def return_settled(self,joints,required=24):
+        """Count return settling independently of the interrupted capture goal.
+
+        Called once per physics step. Arrival only authorizes fresh registration
+        checks; it does not itself declare recovery.
+        """
+        settled=(self.mode=='returning' and self.last_good is not None
+                 and np.max(np.abs(np.asarray(joints)-self.last_good))<.018)
+        self.return_stable=self.return_stable+1 if settled else 0
+        return self.return_stable>=required
 
     def goal(self,normal):
         if self.mode=='paused':return self.frozen

@@ -66,6 +66,54 @@ def _subdivided_cap(points, ears):
     return np.asarray(new),np.asarray(faces,int)
 
 
+def _oriented_boundary_cycles(faces, boundary):
+    """Follow incident triangle fans through pinched boundary vertices.
+
+    A degree-four boundary vertex can be two small holes touching at one
+    point. Degree alone cannot separate them. Opposite halfedges determine
+    which outgoing boundary edge belongs to the same surface fan. Ambiguous
+    nonmanifold edges or inconsistent winding remain unsupported.
+    """
+    successors={};ambiguous=set()
+    for a,b,c in faces:
+        for key,value in (((int(a),int(b)),(int(b),int(c))),
+                          ((int(b),int(c)),(int(c),int(a))),
+                          ((int(c),int(a)),(int(a),int(b)))):
+            if key in successors:ambiguous.add(key)
+            successors[key]=value
+    boundary_set={tuple(map(int,e)) for e in boundary};following={}
+    for edge in boundary_set:
+        cursor=edge;seen=set()
+        while cursor not in seen and cursor not in ambiguous and cursor in successors:
+            seen.add(cursor);nxt=successors[cursor]
+            if nxt in boundary_set:
+                following[edge]=nxt;break
+            if nxt in ambiguous:break
+            cursor=(nxt[1],nxt[0])
+    cycles=[];pending=set(boundary_set);rejected=0
+    while pending:
+        start=min(pending);chain=[];visited=set();edge=start
+        while edge not in visited and edge in pending and edge in following:
+            chain.append(edge);visited.add(edge);edge=following[edge]
+        pending-=visited
+        if edge!=start or not chain:
+            pending.discard(start);rejected+=1;continue
+        # A fan cycle may revisit a vertex. Extract each closed simple loop,
+        # retaining every boundary edge exactly once and its original winding.
+        path=[chain[0][0]];positions={path[0]:0}
+        for _,b in chain:
+            if b in positions:
+                k=positions[b];loop=path[k:]
+                if len(loop)>=3:cycles.append(loop)
+                else:rejected+=1
+                for v in path[k+1:]:positions.pop(v,None)
+                path=path[:k+1]
+            else:
+                positions[b]=len(path);path.append(b)
+        if len(path)>1:rejected+=1
+    return cycles,rejected
+
+
 def propose_boundary_caps(vertices, faces, center_xyz, radius_m,
                           max_loop_diameter_m=.006, max_planarity_m=.00075):
     vertices=np.asarray(vertices,float);faces=np.asarray(faces,int);center=np.asarray(center_xyz,float)
@@ -84,8 +132,13 @@ def propose_boundary_caps(vertices, faces, center_xyz, radius_m,
         adjacent.setdefault(int(a),set()).add(int(b));adjacent.setdefault(int(b),set()).add(int(a))
     outgoing={}
     for a,b in boundary:outgoing.setdefault(int(a),[]).append(int(b))
-    remaining=set(adjacent);caps=[];skipped={}
+    remaining=set(adjacent);caps=[];skipped={};loops=[];branched_edges=[];regions=[]
     def reject(reason):skipped[reason]=skipped.get(reason,0)+1
+    def local_reject(reason,points):
+        reject(reason)
+        regions.append(dict(reason=reason,boundary_vertices=len(points),
+            center_object_m=points.mean(0).tolist(),bounds_object_m=[points.min(0).tolist(),points.max(0).tolist()],
+            bounding_diameter_m=float(np.linalg.norm(np.ptp(points,axis=0)))))
     while remaining:
         seed=min(remaining);stack=[seed];component=set()
         while stack:
@@ -94,20 +147,27 @@ def propose_boundary_caps(vertices, faces, center_xyz, radius_m,
             component.add(v);stack.extend(adjacent[v]-component)
         remaining-=component
         if any(len(adjacent[v])!=2 or len(outgoing.get(v,[]))!=1 for v in component):
-            reject('branching_or_inconsistent_boundary');continue
+            branched_edges.extend((a,b) for a in sorted(component) for b in outgoing.get(a,[]));continue
         loop=[seed];cursor=outgoing[seed][0]
         while cursor not in loop:
             loop.append(cursor);cursor=outgoing[cursor][0]
         if cursor!=seed or len(loop)!=len(component) or len(loop)<3:
             reject('not_one_oriented_loop');continue
+        loops.append(loop)
+    fan_cycles=0
+    if branched_edges:
+        recovered,invalid=_oriented_boundary_cycles(f,branched_edges)
+        loops.extend(recovered);fan_cycles=len(recovered)
+        if invalid:skipped['ambiguous_or_inconsistent_boundary_fan']=invalid
+    for loop in loops:
         points=xyz[loop]
         if np.any(np.linalg.norm(points-center,axis=1)>radius_m):
             reject('outside_declared_region');continue
         if np.linalg.norm(np.ptp(points,axis=0))>max_loop_diameter_m:
-            reject('diameter_bound');continue
+            local_reject('diameter_bound',points);continue
         midpoint=points.mean(0);_,_,basis=np.linalg.svd(points-midpoint,full_matrices=False)
         if np.max(np.abs((points-midpoint)@basis[-1]))>max_planarity_m:
-            reject('nonplanar');continue
+            local_reject('nonplanar',points);continue
         uv=(points-midpoint)@basis[:2].T;cross=uv[:,0]*np.roll(uv[:,1],-1)-uv[:,1]*np.roll(uv[:,0],-1)
         area=cross.sum()/2
         if abs(area)<1e-14:
@@ -116,7 +176,7 @@ def propose_boundary_caps(vertices, faces, center_xyz, radius_m,
         edge=np.roll(uv,-1,axis=0)-uv;ray=centroid-uv
         support=(edge[:,0]*ray[:,1]-edge[:,1]*ray[:,0])*np.sign(area)
         if not _simple_polygon(uv):
-            reject('self_intersecting_projected_boundary');continue
+            local_reject('self_intersecting_projected_boundary',points);continue
         if (support<=2e-14).any():
             ears=_ear_triangles(uv,np.sign(area))
             if ears is None:
@@ -148,7 +208,12 @@ def propose_boundary_caps(vertices, faces, center_xyz, radius_m,
                          triangulation='star_fan',inferred=True,projected_area_m2=float(abs(area))))
     return caps,dict(accepted_loops=len(caps),new_faces=sum(len(c.get('local_faces',c['boundary_vertex_indices'])) for c in caps),
         triangulations={method:sum(c['triangulation']==method for c in caps) for method in ('star_fan','subdivided_ear_clipping')},
+        pinched_boundary_cycles_recovered=fan_cycles,
+        unresolved_boundary_regions=sorted(regions,key=lambda r:-r['bounding_diameter_m'])[:8],
+        unresolved_regions_omitted=max(0,len(regions)-8),
         skipped_loops=skipped,region_center_xyz=center.tolist(),region_radius_m=float(radius_m),
         max_loop_diameter_m=float(max_loop_diameter_m),max_planarity_m=float(max_planarity_m),
         original_vertices_modified=False,GT_read=False,quality_accepted=False,
-        scope='Local simple projected-polygon caps; inferred closure, not proof of a missing surface. No full 3D self-intersection/depth/appearance certificate.')
+        scope='Local simple projected-polygon caps; inferred closure, not proof of a missing surface. '
+              'Unresolved boundary boxes locate generated-mesh defects or genuine openings; check acquired RGB/depth before any further cap or view. '
+              'No full 3D self-intersection/depth/appearance certificate.')

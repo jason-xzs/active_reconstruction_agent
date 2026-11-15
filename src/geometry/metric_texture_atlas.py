@@ -18,8 +18,14 @@ def metric_triangle_layout(triangles, texel_m, maximum_size=8192):
         raise ValueError('Expected nonempty finite triangles')
     if not 1e-5<=texel_m<=.002:raise ValueError('Invalid metric texel spacing')
     edge=np.max([np.linalg.norm(triangles[:,i]-triangles[:,(i+1)%3],axis=1) for i in range(3)],axis=0)
-    requested=np.maximum(8,np.ceil(edge/texel_m)+3)
-    tiles=(2**np.ceil(np.log2(np.minimum(requested,128)))).astype(np.int32)
+    # Count usable sample intervals after BOTH filtering gutters. The former
+    # +3 formula predated two-pixel gutters: an 8-pixel tile has only 3 usable
+    # intervals, so many fine markings were sampled much coarser than requested.
+    choices=np.array([8,16,32,64,128],np.int32)
+    intervals=np.array([t-2*triangle_tile_padding(t)-1 for t in choices])
+    needed=edge/texel_m
+    index=np.searchsorted(intervals,needed,side='left').clip(0,len(choices)-1)
+    tiles=choices[index]
     size=max(8,2**int(np.ceil(np.log2(np.sqrt(np.sum(tiles.astype(np.int64)**2))))))
     if size>maximum_size:raise ValueError('Metric atlas exceeds declared pixel budget')
     free={size:[(0,0)]};origins=np.empty((len(tiles),2),np.int32)
@@ -40,7 +46,7 @@ def metric_triangle_layout(triangles, texel_m, maximum_size=8192):
         size=size,tile_counts={str(t):int((tiles==t).sum()) for t in np.unique(tiles)},
         padding_pixels_by_tile={str(t):triangle_tile_padding(t) for t in np.unique(tiles)},
         density_clamped_faces=int((step>texel_m).sum()),maximum_surface_step_m=float(step.max()),
-        density_scope='Requested spacing; wider filtering margins reduce usable resolution within the unchanged atlas budget. Actual maximum step is reported.',
+        density_scope='Smallest tile meeting requested spacing after filtering margins; 128-pixel tile cap may limit very large faces. Atlas pixel budget still enforced; actual maximum step reported.',
         geometry_modified=False,GT_read=False)
     return origins,tiles,size,report
 

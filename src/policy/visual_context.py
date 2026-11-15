@@ -350,7 +350,7 @@ def model_context_image(output,view,calibration):
     return target
 
 
-def robot_observation_images(current,reference_records,phase=None):
+def robot_observation_images(current,reference_records,phase=None,allowed_cameras=None):
     """Current camera triplet plus one latest clean reference per camera.
 
     Dense acquisition history belongs to reconstruction. Re-sending every
@@ -365,6 +365,8 @@ def robot_observation_images(current,reference_records,phase=None):
         return [Path(p) for p in current]
     latest={}
     for record in reference_records:
+        if allowed_cameras is not None and record.get('camera') not in allowed_cameras:
+            continue
         if record.get('phase')=='pregrasp' and record.get('camera') in ('top','wrist_left','wrist_right'):
             latest[record['camera']]=Path(record['rgb'])
     result=[Path(p) for p in current]

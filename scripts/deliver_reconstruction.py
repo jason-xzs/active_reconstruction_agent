@@ -34,7 +34,7 @@ def deliver(run, output, voxel=.00075):
     metadata_path = run / 'metadata.json'
     original_metadata = metadata_path.read_bytes()
     meta = json.loads(original_metadata)
-    if meta.get('episode_status') not in ('completed', 'failed'):
+    if meta.get('episode_status') not in ('completed', 'failed', 'interrupted'):
         raise ValueError('Delivery requires an ended episode')
     output.mkdir(parents=True, exist_ok=False)
     started = time.monotonic()

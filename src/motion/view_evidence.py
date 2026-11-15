@@ -254,7 +254,8 @@ class ModelViewEvidence:
         self.previous=history(records)
         for r in records:
             if not registered_observation(r) or not r.get('mask_npy'):continue
-            path=Path(r['mask_npy']);path=path if path.is_absolute() else source/path
+            from runtime.result_paths import resolve_sensor_path
+            path=resolve_sensor_path(r['mask_npy'],source)
             mask=np.load(path).astype(bool);pose=transform(r['object_pos_xyz'],r['object_quat_wxyz'])
             eye=(np.array(r['camera_pos_xyz'])-pose[:3,3])@pose[:3,:3]
             visible=self.self_visible(eye)
@@ -408,8 +409,9 @@ def in_camera_frame(points,eye,camera):
 
 
 def load_records(source):
+    from reconstruction import load_observations
     file=source/'observations.jsonl'
-    return [json.loads(line) for line in file.read_text().splitlines() if line.strip()] if file.exists() else []
+    return load_observations(file) if file.exists() else []
 
 
 def acquisition_gain(mesh_path,previous,acquired,source,*,geometry_accepted=False,initial_back=False,samples=320):

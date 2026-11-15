@@ -15,6 +15,33 @@ def depth_allowed(mode,camera_id):
     return mode=='rgbd' or (mode=='top_rgbd' and camera_id=='top')
 
 
+def stationary_top_evidence(first,current):
+    """Verify a pre-contact static bootstrap with the unchanged fixed sensor.
+
+    This is a stationary-workspace assumption supported by silhouette and
+    depth consistency, not six-DoF registration of a held object.
+    """
+    report=dict(accepted=False,method='measured_static_RGBD_bootstrap',GT_used=False,
+                sensor_depth_used=True,scope='Pre-contact fixed-camera consistency; never authorizes held-object tracking')
+    def top(packet):
+        records,_,masks,_,depths=packet
+        indices=[i for i,r in enumerate(records) if r['camera']=='top' and depths[i] is not None]
+        if len(indices)!=1:return None
+        i=indices[0];return records[i],np.asarray(masks[i],bool),np.asarray(depths[i])
+    a,b=top(first),top(current)
+    if a is None or b is None:return dict(report,reason='missing_unique_fixed_depth_view')
+    ra,ma,da=a;rb,mb,db=b
+    ta,ka=camera(ra);tb,kb=camera(rb)
+    if ma.shape!=mb.shape or da.shape!=ma.shape or db.shape!=mb.shape or not np.allclose(ta,tb,atol=1e-7,rtol=0) or not np.allclose(ka,kb,atol=1e-7,rtol=0):
+        return dict(report,reason='fixed_camera_calibration_changed')
+    valid=ma&mb&np.isfinite(da)&np.isfinite(db)&(da>.03)&(db>.03)
+    iou=float((ma&mb).sum()/max(1,(ma|mb).sum()))
+    residual=float(np.quantile(np.abs(da[valid]-db[valid]),.95)) if valid.sum()>=80 else None
+    accepted=bool(valid.sum()>=80 and iou>=.98 and residual<=.0005)
+    return dict(report,accepted=accepted,reason='stationary_bootstrap_verified' if accepted else 'fixed_view_changed',
+                mask_iou=iou,depth_difference_p95_m=residual,correspondences=int(valid.sum()))
+
+
 def measurement_pose_allowed(record):
     source=record.get('object_pose_source')
     if source in ('calibrated_multiview_initialization','visual_tracking'):return True
@@ -22,6 +49,34 @@ def measurement_pose_allowed(record):
     # tracked moving object or a successful autonomous robot acquisition.
     return (source=='calibrated_static_workspace_frame' and record.get('static_scene_assumed') is True
             and record.get('phase')=='pregrasp')
+
+
+def registered_map_visibility(points,pose,records,masks,depths,tolerance_m=.003):
+    """Check previously mapped visible pixels, allowing newly revealed surface.
+
+    This is only a supplemental identity gate AFTER independent six-DoF depth
+    registration and fresh RGB grounding. It cannot certify a propagated pose.
+    Current-frame points are never added to the reference used by this check.
+    """
+    from sensing.vision_geometry import project
+    world=np.asarray(points)@pose[:3,:3].T+pose[:3,3];rows=[]
+    for record,mask,depth in zip(records,masks,depths):
+        if depth is None:continue
+        uv,z=project(world,record);xy=np.rint(uv).astype(int);h,w=mask.shape
+        valid=(z>0)&(xy[:,0]>=0)&(xy[:,0]<w)&(xy[:,1]>=0)&(xy[:,1]<h)
+        ids=np.flatnonzero(valid);ids=ids[np.argsort(z[ids])]
+        # One frontmost historical point per native pixel; duplicated points
+        # must not inflate the amount of independent visible evidence.
+        _,first=np.unique(xy[ids,1]*w+xy[ids,0],return_index=True);ids=ids[first]
+        x,y=xy[ids].T;measured=depth[y,x]
+        visible=np.isfinite(measured)&(measured>.03)&(z[ids]<=measured+tolerance_m)
+        matched=visible&mask[y,x]&(np.abs(z[ids]-measured)<=tolerance_m)
+        count=int(visible.sum());support=int(matched.sum());fraction=support/max(1,count)
+        rows.append(dict(camera=record['camera'],historical_visible_pixels=count,
+            historical_supported_pixels=support,support_fraction=fraction,
+            accepted=bool(support>=80 and fraction>=.8)))
+    return dict(accepted=any(r['accepted'] for r in rows),views=rows,tolerance_m=tolerance_m,
+        GT_used=False,scope='Previously registered visible map against fresh mask and measured depth; novel exterior pixels are not required to exist in the old partial map. Not a motion certificate.')
 
 
 class RegisteredDepthKeyframes:
@@ -40,7 +95,8 @@ class RegisteredDepthKeyframes:
         selected=[]
         for r in records:
             if self.count>=self.maximum:break
-            if (r.get('sensor_mode')!='rgbd' or not r.get('depth_npy') or r.get('phase')!='held'
+            if (r.get('sensor_mode') not in ('rgbd','top_rgbd') or not r.get('depth_npy') or r.get('phase')!='held'
+                    or (r.get('sensor_mode')=='top_rgbd' and r.get('camera')!='top')
                     or r.get('tracking_valid') is not True or r.get('registration_valid') is not True
                     or r.get('object_pose_source')!='visual_tracking' or r.get('target_visible') is not True):continue
             pose=transform(r['object_pos_xyz'],r['object_quat_wxyz'])
@@ -77,6 +133,12 @@ def reusable_depth_checkpoint(result):
     """
     if not (result.get('tracking_valid') is True and result.get('registration_valid') is True):return False
     report=result.get('measured_depth_registration') or {}
+    if report.get('method')=='measured_static_RGBD_bootstrap':
+        records=result.get('records',[])
+        return bool(report.get('accepted') is True and report.get('mask_iou',0)>=.98
+                    and 0<=report.get('depth_difference_p95_m',float('inf'))<=.0005
+                    and records and all(r.get('phase')=='pregrasp' for r in records)
+                    and any(r.get('camera')=='wrist_right' and r.get('target_visible') is True for r in records))
     if (report.get('accepted') is not True or report.get('method')!='measured_multicamera_RGBD_surface_registration'
             or report.get('overlap',0)<.5 or report.get('correspondences',0)<300
             or report.get('holdout_points',0)<100
@@ -84,7 +146,7 @@ def reusable_depth_checkpoint(result):
             or not 0<=report.get('holdout_distance_p90_m',float('inf'))<.002):return False
     from sensing.capture_mask import rejection_reason
     for r in result.get('records',[]):
-        if (r.get('camera')!='wrist_right' or r.get('sensor_mode')!='rgbd'
+        if (r.get('camera')!='wrist_right' or r.get('sensor_mode') not in ('rgbd','top_rgbd')
                 or r.get('target_visible') is not True or r.get('object_pose_source')!='visual_tracking'
                 or r.get('mask_tracking_method')!='causal_SAM2_video' or r.get('segmentation_score',0)<.9):continue
         if rejection_reason(np.load(r['mask_npy'],allow_pickle=False)) is None:return True
@@ -230,7 +292,16 @@ def object_surfaces(records,root):
         if identity in seen:continue
         seen.add(identity)
         def path(key):
-            p=Path(rec[key]);return p if p.is_absolute() else root/p
+            p=Path(rec[key])
+            # Perception records may be emitted with either an absolute path,
+            # a path relative to the process cwd, or a path relative to the
+            # episode output.  Prefer an already-existing relative path before
+            # prefixing the episode root; otherwise the latter is duplicated
+            # (``out/experiments/...``) and keyframe selection crashes before
+            # any reconstruction decision is made.
+            if p.is_absolute() or p.exists():
+                return p
+            return root/p
         image=np.asarray(Image.open(path('rgb')).convert('RGB'))
         p,n,c=surface_packet([rec],[image],[np.load(path('mask_npy'),allow_pickle=False)],
             [np.load(path('depth_npy'),allow_pickle=False)])
@@ -267,7 +338,8 @@ def select_surface_keyframes(previous, acquired, root, maximum=12, scan_limit=24
     """
     if maximum<1 or scan_limit<maximum:raise ValueError('Invalid surface selection budget')
     from motion.view_evidence import registered_observation
-    candidates=[r for r in acquired if r.get('sensor_mode')=='rgbd' and r.get('depth_npy')
+    candidates=[r for r in acquired if r.get('sensor_mode') in ('rgbd','top_rgbd') and r.get('depth_npy')
+        and not (r.get('sensor_mode')=='top_rgbd' and r.get('camera')!='top')
         and r.get('target_visible') is True and registered_observation(r) and measurement_pose_allowed(r)]
     chosen_indices=np.linspace(0,len(candidates)-1,min(scan_limit,len(candidates))).astype(int) if candidates else []
     old,_,_=object_surfaces(previous,root)

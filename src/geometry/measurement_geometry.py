@@ -596,8 +596,12 @@ def complete_measured_surface(mesh,records,output,octree_depth=10,max_inference_
         'independent_validation':False,
         'original_surface_to_completion_p95_m':float(np.quantile(lost,.95)),
         'boundary_edges_before':boundary_count(mesh),'boundary_edges_after':boundary_count(candidate),
-        'watertight':bool(candidate.is_watertight),'octree_depth':octree_depth,'raw_faces':raw_faces,'final_faces':len(candidate.faces),
+        'watertight':bool(candidate.is_watertight),'winding_consistent':bool(candidate.is_winding_consistent),
+        'octree_depth':octree_depth,'raw_faces':raw_faces,'final_faces':len(candidate.faces),
         'scope':'Inferred shape prior; no new photos, measured coverage, fine fur or texture claim. Recorded-depth/free-space consistency on reused observations; not independent validation.'}
+    from geometry.completion_diagnostics import completion_criteria,unsupported_completion_regions
+    report['acceptance_diagnostics']=completion_criteria(report)
+    report['unsupported_region_diagnostics']=unsupported_completion_regions(samples,support_distance,free,max_inference_distance)
     np.savez_compressed(output/'completion_evidence.npz',xyz=samples,inferred=inferred,distance_to_measured_mesh=support_distance,free_space_conflict=free)
     (output/'completion.json').write_text(json.dumps(report,indent=2))
     return candidate,report
@@ -606,7 +610,8 @@ def complete_measured_surface(mesh,records,output,octree_depth=10,max_inference_
 def completion_check_records(records):
     """Only measured, independently registered poses; sensor name is irrelevant."""
     from sensing.measured_depth import measurement_pose_allowed
+    from sensing.measurement_validity import depth_pose_rejected
     return list({(r['step'],r['camera']):r for r in records
                  if r.get('depth_npy') and measurement_pose_allowed(r)
-                 and r.get('registration_valid') is not False
+                 and not depth_pose_rejected(r)
                  and r.get('tracking_valid') is not False}.values())

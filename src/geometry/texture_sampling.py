@@ -1,12 +1,24 @@
 """Choose texture sampling from acquired RGB-D pixel footprints, not GT."""
 import numpy as np
+from sensing.measurement_validity import depth_pose_rejected
+
+
+def resolve_texture_spacing(records,requested=None):
+    """Share one density default across planned and direct RGB-D tool calls."""
+    if requested is not None:
+        value=float(requested)
+        if not np.isfinite(value) or not 1e-5<=value<=.002:raise ValueError('Invalid explicit texture spacing')
+        return dict(atlas_texel_m=value,source='explicit_tool_argument',GT_read=False)
+    if any(r.get('depth_npy') and not depth_pose_rejected(r) for r in records):
+        return dict(measured_texture_spacing(records),source='measured_RGBD_default',GT_read=False)
+    return dict(atlas_texel_m=None,source='no_registered_depth_for_metric_default',GT_read=False)
 
 
 def measured_texture_spacing(records, indices=None):
     sources = []
     for index in range(len(records)) if indices is None else indices:
         row = records[index]
-        if row.get('registration_valid') is False or not row.get('depth_npy'):
+        if depth_pose_rejected(row) or not row.get('depth_npy'):
             continue
         depth = np.load(row['depth_npy'], allow_pickle=False)
         mask = np.load(row['mask_npy'], allow_pickle=False).astype(bool)
