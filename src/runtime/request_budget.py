@@ -99,6 +99,20 @@ def budget_view(state, model=None):
     return scope,lim,used,rows
 
 
+def episode_limit_reason(state, output, model=None):
+    """Apply a declared per-run threshold to every role, including CaP/perception."""
+    if state.get('model_policies',{}).get(model,{}).get('episode_limits')=='disabled_by_user':return None
+    root=os.getenv('AGENT_EPISODE_ROOT')
+    if not root or not Path(output).resolve().is_relative_to(Path(root).resolve()):return None
+    rows=[r for r in state['requests'] if r.get('scope_output') and
+          Path(r['scope_output']).resolve().is_relative_to(Path(root).resolve())]
+    requests=int(os.getenv('HARNESS_MAX_REQUESTS','0'))
+    tokens=int(os.getenv('HARNESS_MAX_TOKENS','0'))
+    if requests and len(rows)>=requests:return 'episode_requests_limit'
+    if tokens and sum(r.get('reported_tokens') or 0 for r in rows)>=tokens:return 'episode_reported_tokens_limit'
+    return None
+
+
 def check_available(output, model=None):
     """Fail before expensive local planning if another API call is impossible.
 
@@ -107,6 +121,8 @@ def check_available(output, model=None):
     """
     if os.getenv('AGENT_OFFLINE_ONLY','0')=='1':raise BudgetExceeded('Paid request blocked: offline_reconstruction_mode')
     with ledger(output) as state:
+        reason=episode_limit_reason(state,output,model)
+        if reason:raise BudgetExceeded('Paid request blocked: '+reason)
         _,lim,used,_=budget_view(state,model)
         for field in ('attempts','reported_tokens','unknown_responses'):
             if lim[field] is not None and used[field]>=lim[field]:raise BudgetExceeded('Paid request blocked: '+field)
@@ -121,7 +137,7 @@ class RequestReservation:
         images,chars=payload_size(self.body)
         with ledger(self.output) as state:
             model=self.body.get('model')
-            scope,lim,used,rows=budget_view(state,model);reason=None
+            scope,lim,used,rows=budget_view(state,model);reason=episode_limit_reason(state,self.output,model)
             forecast=0
             for row in state['requests']:
                 total=row.get('reported_tokens')

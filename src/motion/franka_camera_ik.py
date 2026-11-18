@@ -66,26 +66,32 @@ class FrankaCameraIK:
         axis_jacobian=np.cross(axes,r[:,2]).T
         return p,r,eye,position_jacobian,axis_jacobian
 
-    def solve_hand(self,current,position_world,rotation_world,root_position,root_quaternion):
+    def solve_hand(self,current,position_world,rotation_world,root_position,root_quaternion,*,accept_solution=None):
         root=matrix_from_wxyz(root_quaternion)
         goal_p=root.T@(np.asarray(position_world)-root_position);goal_r=root.T@rotation_world
         current=np.clip(current,self.lower+1e-6,self.upper-1e-6)
         def residual(q):
             p,r=self.hand_pose(q)
             return np.r_[(p-goal_p)*20.,Rotation.from_matrix(goal_r@r.T).as_rotvec()*2.,(q-current)*.003]
-        # A local optimizer can remain on a wrist-limit branch even when the
-        # same metric hand goal has a feasible solution. Retry a deterministic
-        # interior seed; keep the objective anchored to the measured joints
-        # and preserve all bounds and pose tolerances. The executor must still
-        # check the complete path to any solution found on another branch.
-        for seed in (current,(self.lower+self.upper)/2):
+        # Current and midpoint seeds can converge to the same wrist-limit
+        # branch. Try a bounded, reproducible set of interior robot states.
+        # The Cartesian goal is unchanged; there is no target-object lookup.
+        seeds=[current,(self.lower+self.upper)/2]
+        seeds.extend(np.random.default_rng(7).uniform(self.lower,self.upper,(6,7)))
+        best=None;pose_solutions=0
+        for seed in seeds:
             result=least_squares(residual,seed,bounds=(self.lower,self.upper),max_nfev=160,
                 ftol=1e-9,xtol=1e-9,gtol=1e-9)
             p,r=self.hand_pose(result.x)
-            if (np.linalg.norm(p-goal_p)<=.006 and
-                    np.linalg.norm(Rotation.from_matrix(goal_r@r.T).as_rotvec())<=np.radians(3)):
-                return result.x
-        raise ValueError('No holding IK solution found from bounded seeds')
+            error=float(np.linalg.norm(p-goal_p))
+            angle=float(np.degrees(Rotation.from_matrix(goal_r@r.T).magnitude()))
+            if best is None or error/.006+angle/3<best[0]/.006+best[1]/3:best=(error,angle)
+            if error<=.006 and angle<=3:
+                pose_solutions+=1
+                if accept_solution is None or accept_solution(result.x):return result.x
+        if pose_solutions:
+            raise ValueError('Hand IK found pose solutions but none passed the robot path check; choose an intermediate pose or change orientation')
+        raise ValueError(f'Hand IK bounded search failed: best position error {best[0]*1000:.1f} mm, orientation error {best[1]:.1f} deg; choose an intermediate pose or change orientation')
 
     def solve(self,current,eye_world,focus_world,root_position,root_quaternion):
         root=matrix_from_wxyz(root_quaternion);eye=(np.asarray(eye_world)-root_position)@root

@@ -5,6 +5,19 @@ from motion.wrist_camera import quaternion_wxyz
 from motion.observer_motion import observer_path,PARKED
 
 
+def observation_motion_expired(step, view_started, stage_started, holding, limit):
+    """Watchdog for a stalled stage; the simulator also bounds total steps.
+
+    Long, checked reorientations contain multiple independently registered
+    waypoints. Progress through them must not consume a one-waypoint timeout.
+    Callers may reset stage_started only after a verified waypoint, never on
+    an unverified motion command or on registration loss.
+    """
+    start=stage_started if holding else view_started
+    if limit<=0 or start>step:raise ValueError('Invalid observation motion deadline')
+    return step-start>limit
+
+
 def plan_registered_observation(safety,left,right,focus,offset,camera,request):
     """Execute a scored optical request from current measured joints."""
     from motion.wrist_camera import orbit_pose,camera_from_hand

@@ -1,6 +1,7 @@
 """Separate immutable robot configuration, live state, and reusable evidence."""
 import hashlib
 import json
+import os
 from pathlib import Path
 
 
@@ -13,6 +14,9 @@ class TaskMemory:
         self.directory=Path(directory);self.directory.mkdir(parents=True,exist_ok=True)
         self.configuration=configuration;self.configuration_hash=digest(configuration)
         self.version=0;self.state=None;self.events=[]
+        from harness.experience import retrieve
+        self.transferred_experiences=retrieve(os.getenv('HARNESS_EXPERIENCE_LIBRARY'),configuration)
+        (self.directory/'retrieved_experiences.json').write_text(json.dumps(self.transferred_experiences,indent=2))
         (self.directory/'robot_configuration.json').write_text(json.dumps(configuration,indent=2))
 
     def publish(self, state, purpose):
@@ -24,10 +28,11 @@ class TaskMemory:
 
     def check(self, version, configuration_hash):
         if version!=self.version:raise ValueError('Stale robot state; observe again before submitting an action')
-        if configuration_hash!=self.configuration_hash:raise ValueError('Robot configuration changed; reload its calibration and limits')
+        if configuration_hash!=self.configuration_hash:raise ValueError('Robot configuration changed; reload its configuration and limits')
 
     def record(self, kind, value):
-        row={'kind':kind,'state_version':self.version,'configuration_sha256':self.configuration_hash,**value}
+        row={'kind':kind,'state_version':self.version,'configuration_sha256':self.configuration_hash,
+             'purpose':(self.state or {}).get('purpose'),**value}
         self.events.append(row)
         with (self.directory/'events.jsonl').open('a') as stream:stream.write(json.dumps(row)+'\n')
         return row
@@ -35,9 +40,24 @@ class TaskMemory:
     def context(self):
         # No raw grasp-image history crosses into reconstruction context.
         return {'configuration':self.configuration,'configuration_sha256':self.configuration_hash,
-                'current_state':self.state,'recent_execution_events':self.events[-4:],
+                'current_state':self.state,'recent_execution_events':[e for e in self.events if e.get('purpose')==(self.state or {}).get('purpose')][-4:],
                 'episode_lessons':self.episode_lessons(),
+                'prior_execution_examples':self.prior_examples(),
                 'scope':'Measured robot state and tool outcomes; no reference geometry or privileged object pose.'}
+
+    def prior_examples(self):
+        purpose=(self.state or {}).get('purpose')
+        return [r for r in self.transferred_experiences if r['purpose']==purpose]
+
+    def recent_tool_outcomes(self,limit=4):
+        """Carry execution failures across fresh CLI turns without image transcripts."""
+        purpose=(self.state or {}).get('purpose');rows=[]
+        for event in self.events:
+            if event.get('purpose')!=purpose or event.get('kind')!='tool_result':continue
+            result=event.get('result',{})
+            rows.append(dict(tool=event['tool'],status=event['status'],state_version=event['state_version'],
+                result={k:result[k] for k in ('error','reason','view_id','mask_pixels','asset_versions','end_turn_now') if k in result}))
+        return rows[-limit:]
 
     def episode_lessons(self):
         """Retrieve bounded, evidence-bound hypotheses for this camera purpose.

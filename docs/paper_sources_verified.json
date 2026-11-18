@@ -1,0 +1,78 @@
+{
+  "scope": "Public primary sources read for the experiment design; no reproduction results claimed.",
+  "archive": "archive/paper_protocol_sources.zip",
+  "sources": [
+    {
+      "name": "agentic_rsr",
+      "url": "https://arxiv.org/html/2610.10479v2",
+      "sha256": "7f65fa95ce830317f31c3e9dcd7a8d57de81e272f593ebbd8f382003d66b7d21",
+      "archive_entry": "agentic_rsr.html"
+    },
+    {
+      "name": "aurora",
+      "url": "https://aurorahand.github.io/",
+      "sha256": "9b228da0f28a3269ec8fd1db71c70ccf90929e4283774ce83513e664e5f014eb",
+      "archive_entry": "aurora.html"
+    },
+    {
+      "name": "procedura",
+      "url": "https://raw.githubusercontent.com/SpatiaOS/Procedura/main/README.md",
+      "sha256": "8c301dc6e7c992e5ac2a9992d726c59618a7d9b1ea00d4f27992906892a1b1a6",
+      "archive_entry": "procedura.html"
+    },
+    {
+      "name": "air",
+      "url": "https://arxiv.org/html/2409.16019v1",
+      "sha256": "f361bc61e6034cf5b35a1aff6c6d264284e1f3c53be2e5dcc05a377d2a991864",
+      "archive_entry": "air.html"
+    },
+    {
+      "name": "air_readme",
+      "url": "https://raw.githubusercontent.com/QZH-00/AIR-Embodied/main/README.md",
+      "sha256": "1ac1e8d88f001378a9e9e1d4dcdd8be903c70c9e8b35b981fc042d64eab1594b",
+      "archive_entry": "air_readme.html"
+    },
+    {
+      "name": "gennbv_readme",
+      "url": "https://raw.githubusercontent.com/zjwzcx/GenNBV/master/README.md",
+      "sha256": "f91b123c2e1ffdc9af02468e0e61ac567e699c68677e9f19adadfee757b4d56b",
+      "archive_entry": "gennbv_readme.html"
+    },
+    {
+      "name": "harness_readme",
+      "url": "https://raw.githubusercontent.com/llada60/3DHarnessBench/main/README.md",
+      "sha256": "29a6fb81eb976271b4a139a65d538319944ad72dde82e401af8985b69f99a45b",
+      "archive_entry": "harness_readme.html"
+    },
+    {
+      "name": "harness_dataset",
+      "url": "https://raw.githubusercontent.com/llada60/3DHarnessBench/main/benchmark/README.md",
+      "sha256": "a5fa6ab931295cdb0d40c8d18c254a0d6f3efa67b82ec25c401268aeb13d4e07",
+      "archive_entry": "harness_dataset.html"
+    },
+    {
+      "name": "bundlesdf_readme",
+      "url": "https://raw.githubusercontent.com/NVlabs/BundleSDF/master/readme.md",
+      "sha256": "8df32c4e76f85818f643e551c94d2cd27e15300d59c1da54dc4413e41613fde4",
+      "archive_entry": "bundlesdf_readme.html"
+    },
+    {
+      "name": "dtu",
+      "url": "https://roboimagedata.compute.dtu.dk/?page_id=36",
+      "sha256": "ff81f176f7f1b5f41e512cca45375b5d2acbc24b57e2e79f2c5cb25389f23751",
+      "archive_entry": "dtu.html"
+    },
+    {
+      "name": "omniobject",
+      "url": "https://omniobject3d.github.io/",
+      "sha256": "fdeefb3bd92c20a1a70444235dc100aabd1cf0cd9547617829da331c39ea71f8",
+      "archive_entry": "omniobject.html"
+    },
+    {
+      "name": "joinable",
+      "url": "https://raw.githubusercontent.com/AutodeskAILab/JoinABLe/main/README.md",
+      "sha256": "3c59f2e2f53bf89d6568252037605013ea67d5826b7915a5492e12a3b4261c18",
+      "archive_entry": "joinable.html"
+    }
+  ]
+}

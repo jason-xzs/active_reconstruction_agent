@@ -38,8 +38,31 @@ def select_detail(asset,view_id,pixel_xy_1000,reason):
     mask=np.asarray(Image.open(asset/'inputs'/view['mask']).convert('L'))>0
     if depth.shape!=mask.shape:raise ValueError('Depth and image coordinate grids differ')
     height,width=mask.shape;u,v=np.minimum(np.rint(xy/1000*[width,height]).astype(int),[width-1,height-1])
-    if not mask[v,u] or not np.isfinite(depth[v,u]) or depth[v,u]<=0:
+    if not np.isfinite(depth[v,u]) or depth[v,u]<=0:
         raise ValueError('Chosen pixel lacks measured foreground depth; select visible material')
+    support_kind='original_foreground'
+    if not mask[v,u]:
+        # A colour-mask error must not forbid asking for a better observation
+        # of that very region. This only creates an aiming hypothesis; it never
+        # expands fusion/texture masks or certifies the robot/object pose.
+        mesh_path=asset/'mesh.ply'
+        if not mesh_path.is_file():raise ValueError('Chosen pixel lacks measured foreground depth; select visible material')
+        import trimesh
+        from geometry.model_ray_visibility import ModelRayVisibility
+        from geometry.native_photo_patch import restore_local_measured_mask
+        mesh=trimesh.load(mesh_path,force='mesh',process=False)
+        rays=ModelRayVisibility(mesh.vertices,mesh.faces)
+        local=np.eye(4);local[:3,:3]=view['camera_rotation_ros_to_object'];local[:3,3]=view['camera_position_object']
+        veto=None
+        if record.get('robot_grippers'):
+            from geometry.robot_visibility import GripperVisibility
+            from sensing.vision_geometry import transform
+            robot=GripperVisibility(record)
+            world=transform(record['object_pos_xyz'],record['object_quat_wxyz'])
+            veto=lambda points:robot.unoccluded(record['camera_pos_xyz'],points@world[:3,:3].T+world[:3,3])
+        supported,_=restore_local_measured_mask(mask,depth,[0,0,width,height],view['intrinsics'],local,rays.first_hit_distance,veto)
+        if not supported[v,u]:raise ValueError('Chosen pixel lacks measured foreground or connected generated-surface support')
+        support_kind='measured_depth_and_generated_surface_aiming_hypothesis'
     local=depth[max(0,v-1):v+2,max(0,u-1):u+2]
     valid=local[np.isfinite(local)&(local>0)]
     if len(valid)<4 or np.ptp(valid)>.004:raise ValueError('Selected pixel is on an ambiguous depth boundary')
@@ -53,6 +76,7 @@ def select_detail(asset,view_id,pixel_xy_1000,reason):
     return {'target_id':target_id,'point_object_m':point.tolist(),'source_direction_object':direction.tolist(),
             'source_pixel':identity,'source_range_m':float(np.linalg.norm(point_camera)),
             'source_focal_pixels':float(fx),'reason':str(reason),'GT_used':False,
+            'target_support':support_kind,'source_mask_modified':False,
             'source_pose_kind':'initial_measured_frame_anchor' if initial_anchor else 'registered_observation',
             'scope':'One observed surface point, not a semantic-part segmentation or a successful physical capture'}
 

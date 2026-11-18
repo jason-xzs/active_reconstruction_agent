@@ -258,7 +258,8 @@ def run():
                     allowed=np.zeros_like(mask);allowed[y0:y1,x0:x1]=True;mask &= allowed
                     if not mask.any():raise ValueError('Source rectangle contains no measured target pixels')
                     path=directory/f'patch_{n}_mask.npy';np.save(path,mask)
-                    row.update(mask_npy=str(path.resolve()),mask_source='Agent-selected acquired RGB patch intersected with original target mask')
+                    row.update(mask_npy=str(path.resolve()),texture_roi_xyxy=[int(x0),int(y0),int(x1),int(y1)],
+                        mask_source='Agent-selected acquired RGB patch intersected with original target mask')
                     texture_records.append(row)
             if selection=='depth_coherent':
                 from geometry.rgb_texture_selection import depth_coherent_records

@@ -1,0 +1,22 @@
+Evaluate ONE generated engineering object shown in six fixed gray-clay views.
+All views depict the same candidate, normalized for display only. You receive no
+method name, generator code, prior score or ground-truth CAD. The task description
+specifies intended object semantics. Do not infer measured dimensional accuracy
+from these renders. Do not reward extra arbitrary parts, cracks or noisy ridges.
+
+Return exactly one JSON object with integer scores 1 through 10 and short reasons:
+{"geometry":1,"aesthetics":1,"semantics":1,
+ "reasons":{"geometry":"...","aesthetics":"...","semantics":"..."},
+ "visible_defects":["..."],"unassessable":false}
+
+Geometry: visible geometric coherence, connected intended structures, plausible
+surfaces, intact thin regions, absence of accidental fragments or self-intersections.
+Aesthetics: quality as an engineered object; clean planar/cylindrical structures,
+clear intentional boundaries, consistent detail, absence of accidental roughness.
+Semantics: how completely the visible candidate expresses the described object
+and its characteristic external structures. Do not require inferred hidden parts.
+For all axes: 1 unusable or unrelated, 3 major defects, 5 recognizable but materially
+incomplete, 7 mostly coherent with visible defects, 9 very good with minor defects,
+10 no visible problem on this axis. Intermediate integer scores are allowed.
+If the images cannot be assessed, set unassessable=true and explain; scores then
+will be discarded. Do not claim a successful reconstruction or edit from renders.

@@ -1,0 +1,20 @@
+{
+  "status": "planned_not_executed",
+  "execution_enabled": false,
+  "project_model_calls_authorized_this_turn": 0,
+  "retain_existing_API_limits": true,
+  "C2_retained": true,
+  "hardware": {"robot": null, "gripper": null, "cameras": null, "independent_geometry_reference": null},
+  "primary_modality_recommendation": "RGB-D; RGB-only in a separate controlled group",
+  "split_policy": "Freeze by object/design family; current development teddy and linear stage excluded from unseen test claims",
+  "pilot": {"development_objects": 3, "initial_conditions": 3, "repetitions": 2},
+  "formal_scale_proposal": {"test_objects_min_proposed": 8, "test_objects_max_proposed": 12, "initial_conditions": 3, "repetitions_proposed": 3, "power_analysis_pending": true},
+  "primary_acquisition_policies": ["fixed_feasible_views", "geometric_NBV", "local_information_without_edit_condition", "full_edit_conditioned"],
+  "shared_controls": ["initial_observations", "grasp_pipeline", "perception", "editable_operator_library", "feasible_motion_candidates", "physical_time_budget", "capture_budget", "compute_budget", "termination_and_failure_rules"],
+  "required_suites": ["frozen_input_reconstruction", "C2_E1_E2_E3", "active_acquisition", "fresh_end_to_end_real_episodes", "part_edit_preservation"],
+  "secondary_suites": ["backbone_substitution", "measured_noise_robustness", "3DHarnessBench_multiview_or_active_visual", "downstream_asset_use"],
+  "quality_thresholds_frozen": false,
+  "model_versions_frozen": false,
+  "object_ids_frozen": false,
+  "note": "Planning manifest only. No formal dataset/robot/paid run is claimed or launched. Freeze hardware, IDs, thresholds, budgets and software before formal experiments."
+}

@@ -1,38 +1,49 @@
-# Active Reconstruction Agent · 真机运行源码
+# PAMI · Active Reconstruction Agent
 
-面向 RealMan 双臂抓取、主动探索与重建的运行源码；独立网页平台位于 `jason-xzs/active_reconstruction_console`。
+Part-Aware Mesh Reconstruction through Active Robotic Inspection
 
-当前版本更新至 2026-11-16 的运行源码快照，新增 Codex 任务层、记忆、受检控制程序、资产编辑及相机用途隔离；相对最初 CPU 迁移版的变化见 [本次更新说明](docs/UPDATE_20261116.md)。来源与迁移适配记录在 `source-baseline.json`。服务器原研究目录及后续未提交的修改不受 GitHub 自动管理。本仓库不含仿真资产、实验结果、日志、相机数据、模型权重、论文源码或凭据。必要上游源码及许可证保留在 `vendor/`，包括 SAM2。
+本仓库同步研究源码、仿真入口、重建与评价脚本、配置模板和开发文档。2026-11-18 版本从原有精简真机运行版扩展而来，保留了 CPU 匹配默认值、可配置的任务层 Python 解释器和 SAM2 上游源码。源码快照与迁移适配记录在 `source-baseline.json`。
 
-研究主线当前为 `gpt-6-sol / medium`，主仿真入口仍在原研究目录。这里发布的是可迁移运行模块；包含 Codex 工具与任务记忆不表示 RealMan 运动桥接已经完成。平台的“VIGA · 已有观测重建”仍调用 VIGA 入口，Codex 闭环启动需要兼容的 Codex CLI 和实际项目执行桥接。
+当前主线通过 Codex CLI 保存的 ChatGPT 账号逐动作控制抓取、采集、重建和检查。抓取使用顶部与左腕相机，重建使用顶部与右腕相机。允许使用深度及出厂内参，相机相对位姿从观察中估计。当前需求和实现状态见 [研究契约](configs/research_contract.json)、[当前工作](docs/CURRENT_WORK.md)及 [安装说明](docs/SETUP.md)。
 
-## 克隆与安装
-
-两个私有仓库应并列克隆；机器人电脑需先登录 GitHub。
+## 克隆与本机配置
 
 ```bash
-mkdir -p ~/realman-workspace/code
-cd ~/realman-workspace/code
 git clone https://github.com/jason-xzs/active_reconstruction_agent.git
-git clone https://github.com/jason-xzs/active_reconstruction_console.git
-
-# 从受版本管理的源码构建独立部署目录；每次使用新的发布目录。
-python3 active_reconstruction_console/scripts/build_robot_bundle.py \
-  --destination ../releases/robot-v0.1
+cd active_reconstruction_agent
+cp configs/runtime.example.env configs/runtime.env
+cp configs/real_dual_arm.example.json configs/real_dual_arm.local.json
 ```
 
-按照生成目录的 `README.md` 安装系统依赖和 Python 环境。Ubuntu 24.04 默认 Python 3.12、CPU PyTorch、Mesa 软件渲染；安装过程中需要联网。SAM2 等感知权重另行准备。大模型通过远程服务调用；真机运动桥接、标定和运行性能仍需现场验证。
+在 `configs/runtime.env` 中填写本机 Python、Blender 和依赖路径，在 `configs/real_dual_arm.local.json` 中填写实际机器人和相机信息。依赖清单为 `requirements-viga.txt`，各后端所需的 Isaac、Blender、上游项目与权重按安装说明另行准备。部分研究脚本保留服务器安装路径和工作区布局，迁移时须检查对应入口的配置。
 
-代码编辑在 Git 克隆目录进行，发布目录用于运行冻结版本。平台可直接使用并列源码项目；初始化安装参数见平台说明。两台电脑的同步流程见 [双机开发说明](docs/DUAL_MACHINE.md)。
+源码入口可以独立查看帮助。
 
-## 设备与凭据
+```bash
+python scripts/run_codex_sim.py --help
+python scripts/reconstruct_unknown_extrinsics.py --help
+python scripts/validate_real_config.py --help
+```
 
-设备路径和服务地址通过环境变量或本地配置覆盖，不把它们固化成两套代码。实际 `.env`、`*.local.json`、`*.local.env` 与模型调用凭据不提交；配置模板可以提交。使用 `PERCEPTION_DEVICE=cpu` 和部署包的 `env.sh` 配置无 GPU 运行环境。
+## 真机接入位置
 
-## 第三方代码
+真机控制 SDK、设备驱动和闭环执行桥接留待机器人电脑完成。接入位置见下表。
 
-参见 [第三方来源与许可证](docs/third_party.md)。保留 VIGA 的上游文件和 `provenance.json` 校验关系；更新上游依赖时同时复核接口与许可证。
+| 内容 | 接入文件 |
+| --- | --- |
+| 双臂状态与关节轨迹、夹爪、同步相机、受检执行器 | `src/motion/interfaces.py` |
+| 机器人参数与三台相机配置模板 | `configs/real_dual_arm.example.json` |
+| 配置离线检查 | `scripts/validate_real_config.py` |
+| 相机用途隔离 | `src/runtime/camera_roles.py` |
+| 未知外参重建输入 | `src/sensing/uncalibrated_input.py` |
+| 当前仿真中的逐动作闭环，可供真机执行桥接参考 | `src/runtime/rgb_episode.py` |
 
-## 离线回归
+现有硬件接口和配置检查器保留旧版标定流程的相机变换字段。未知外参主线接入时，需要在真机适配层处理这些字段的可选性，并将 RGB、深度、内参和来源信息送入 `uncalibrated_input.py` 的输入契约。主线的相机外参及手眼变换由观察估计。机械臂自身的运动学、关节限位和碰撞模型仍由实际硬件提供。
 
-在已安装运行依赖的 Python 环境中安装 `requirements-test.txt`，运行 `python -m pytest -q`。测试使用临时预算账本并阻止非本机网络连接；本机 HTTP 模拟服务用于验证代理协议，不请求真实模型或硬件。
+接口导入和配置检查属于离线操作。硬件 SDK、运动桥接、实时监控及设备验证的完成情况由机器人电脑上的接入工作记录。两台电脑的 Git 协作方式见 [双机开发说明](docs/DUAL_MACHINE.md)。独立网页平台位于 `jason-xzs/active_reconstruction_console`。
+
+## 发布范围
+
+环境安装、资产、相机数据、权重、日志、实验结果、论文目录、凭据和测试保留在各自的本地工作区，由 `.gitignore` 排除。原有测试在研究工作区继续用于验证，文档和工作流配置中的测试路径是研究端的验证记录。历史实验链接指向研究工作区中的证据目录。
+
+`src/`、`scripts/`、`prompts/`、配置模板与开发文档随代码同步。原研究目录通过独立快照导出，后续编辑需要再次提交同步。第三方源码及许可证说明见 [third_party.md](docs/third_party.md)。

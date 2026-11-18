@@ -1,21 +1,67 @@
 {
-  "baseline_commit": "60c0307225cfac311f6982c45b11b55f75ec6ce3",
-  "snapshot_created_at": "2026-11-16T02:31:50.024345+08:00",
-  "source_archive_sha256": "382b7efc23f6b0ab05eb511a516415f874c9811c7d4015a16d8b6a824b89940e",
-  "scope": "2026-11-16 frozen runtime and offline tests; excludes simulation entry, assets, weights, logs and paper sources",
+  "baseline_commit": "ae035e0b44f7373545bd587e865874b0775b5c53",
+  "snapshot_created_at": "2026-11-18T21:44:56.436871+08:00",
+  "scope": "Research source, simulation scripts, configuration templates, documentation, and preserved hardware integration contracts. Hardware SDK and camera integration are deferred to the robot computer.",
+  "excluded": [
+    "project tests and test configuration",
+    "simulation installations",
+    "assets",
+    "data",
+    "experiment outputs",
+    "logs",
+    "weights",
+    "credentials and machine-local settings",
+    "paper sources and PDFs",
+    "archived runs and generated web assets",
+    "LightGlue demo notebook with embedded image outputs"
+  ],
+  "source_file_count": 588,
+  "source_manifest_sha256": "fbe1e5411127f072ad2788f28a5f1d38cad2ea0f38d9fa15f02bc09854153533",
   "export_adjustments": [
     {
-      "file": "code/active_reconstruction_agent/src/geometry/rgb_part_fit.py",
+      "file": "src/geometry/rgb_part_fit.py",
       "source_sha256": "2224eaaea94837fe6cb684bd74d03c5a842b3ae0ac35f3e06f7e60bb1c26a8d3",
       "export_sha256": "d11d23b876f91583c86bfff8b8e501c9f3ac31fdda0a47a91d7b515c440a130d",
-      "reason": "Optional RGB part LightGlue matcher defaults to CPU; explicit device remains supported"
+      "reason": "Preserve the existing CPU default for optional RGB matching"
     },
     {
-      "file": "code/active_reconstruction_agent/src/harness/codex_agent.py",
-      "source_sha256": "06809930cbbba5ec2cd28e004af1c16ecd9df3b0a7eb4f47fcc7ac832fd603cf",
-      "export_sha256": "3bd5cde514044c087f769e1d9e77edeec6b755598211f2b30a0742c8ef24dff9",
-      "reason": "Use VIGA_PYTHON or the current interpreter for portable harness asset tools"
+      "file": "src/harness/codex_agent.py",
+      "source_sha256": "66ce4f9f409fc7cf4fcf6a99e2d82c5d8a789948a70ceed9bb01ca6c513ae826",
+      "export_sha256": "9f38e835a0e9c472201aecf438793844e69ef65a27d7baaff8942ba4effdb203",
+      "reason": "Preserve VIGA_PYTHON or current interpreter selection for the portable harness"
+    },
+    {
+      "file": "configs/runtime.example.env",
+      "source_sha256": "6245817fd249b2aa9ea52f78400f6425284f2d50a46cc2c4887cd1f5e5eba5c3",
+      "export_sha256": "7d5895042961f97b747a0313b53d9db70485dcf24749f435bbd28e0b37b7b4cd",
+      "reason": "Align the portable environment template with the current ChatGPT account mode and Sol/medium defaults"
+    },
+    {
+      "file": "docs/SETUP.md",
+      "source_sha256": "f66e3ed06312019c5d4dd94495327af054ca8f45054ab5c1f29c755d3189cbfb",
+      "export_sha256": "9cd586c7edc04ce90e33184c53c79388fe239c8a456cc46789134fdaff467f0a",
+      "reason": "Describe the source release with tests retained in the research workspace"
     }
   ],
-  "research_source_modified": false
+  "preserved_remote_only": [
+    "vendor/sam2",
+    "docs/DUAL_MACHINE.md",
+    "docs/UPDATE_20261116.md"
+  ],
+  "research_source_modified": false,
+  "validation": {
+    "python_syntax_files_checked": 513,
+    "syntax_errors": 0,
+    "targeted_regression_tests_passed": 66,
+    "runtime_workflow_preflight_passed": true,
+    "entry_point_help_passed": [
+      "scripts/run_codex_sim.py",
+      "scripts/reconstruct_unknown_extrinsics.py",
+      "scripts/validate_real_config.py"
+    ],
+    "hardware_template_offline_check": "Reports incomplete placeholders without importing an SDK or connecting hardware",
+    "external_network_blocked_during_regression_tests": true,
+    "hardware_validation_performed": false,
+    "full_simulation_validation_performed": false
+  }
 }

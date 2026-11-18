@@ -179,7 +179,10 @@ class CodePolicyAgent:
     def create(self, **legacy):
         """Adapt the upstream Completion interface to actual multimodal Responses."""
         self.calls += 1
-        if self.calls > 40: raise AgentAPIError('Policy request budget exceeded')
+        from runtime.request_budget import ledger
+        with ledger(self.output) as budget:
+            unlimited=budget.get('model_policies',{}).get(self.config.model,{}).get('episode_limits')=='disabled_by_user'
+        if self.calls > 40 and not unlimited: raise AgentAPIError('Policy request budget exceeded')
         stem = self.output / 'policies' / f'decision_{self.calls:02d}'
         packet = {'prompt':legacy['prompt'], 'observation':self.observation,
                   'images':[str(p.relative_to(self.output)) for p in self.images]}
@@ -237,13 +240,13 @@ class CodePolicyAgent:
             print(f'[code-policy] call={self.calls} status={event.get("status")}',flush=True)
 
     def grasp_object(self, offset_xy, surface_offset_z, reason, yaw_deg=0.0):
+        from motion.grasp_workspace import visible_center, grasp_workspace, validate_grasp_offsets
         if self.observation['phase']!='grasp': raise ValueError('Grasp requested outside grasp phase')
         xy=[float(v) for v in offset_xy];z=float(surface_offset_z);yaw=float(yaw_deg)
         if not math.isfinite(yaw) or abs(yaw)>90:raise ValueError('Grasp yaw must be in [-90,90] degrees')
-        surface=self.observation.get('rgb_localization',{}).get('center_xyz',[0,0,1])[2]
+        surface=visible_center(self.observation)[2]
         if surface+z<.867:raise ValueError('Finger tips would intersect table; increase hand height to at least 0.867 m')
-        if len(xy)!=2 or not all(math.isfinite(v) and abs(v)<=.025 for v in xy) or not .045<=z<=.105:
-            raise ValueError('Grasp target outside permitted workspace')
+        validate_grasp_offsets(xy,z,grasp_workspace(self.observation))
         for attempt in self.observation.get('previous_attempts',[]):
             if not attempt.get('success') and abs(attempt['grasp_offset_z']-z)<.001 and sum(abs(a-b) for a,b in zip(xy,attempt['grasp_offset_xy']))<.002 and abs(attempt.get('yaw_deg',0)-yaw)<5:
                 raise ValueError('Identical failed grasp must not be repeated')
@@ -315,7 +318,8 @@ class CodePolicyAgent:
                     'full_search_saved_locally':True,'safety_checks_disabled':False})+'\n')
         for repair in range(5):
             self.pending=[];self.variable_vars.clear()
-            self.variable_vars.update(get_observation=lambda:self.observation,grasp_object=self.grasp_object,move_wrist_camera=self.move_wrist_camera,observe_object=self.observe_object,reorient_and_observe=self.reorient_and_observe)
+            from copy import deepcopy
+            self.variable_vars.update(get_observation=lambda:deepcopy(self.observation),grasp_object=self.grasp_object,move_wrist_camera=self.move_wrist_camera,observe_object=self.observe_object,reorient_and_observe=self.reorient_and_observe)
             started=time.monotonic();steps=0
             def limit(frame,event,arg):
                 nonlocal steps

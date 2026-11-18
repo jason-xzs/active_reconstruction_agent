@@ -26,6 +26,18 @@ BLENDER = Path(os.environ.get('BLENDER_BIN','/share/personal/xiangzishang/omnisu
 ASSET_FILES=('mesh.obj','mesh.mtl','mesh.ply','mesh.glb','texture.png','texture_report.json','scene.blend','checkpoint_state.json','editable_geometry.npz','render_protocol.json','completion_adoption.json','observed_texture_refresh.json','measured_planar_adoption.json')
 
 
+def initial_scene_contract(calibration):
+    """Match the renderer's retained/measurement/empty precedence explicitly."""
+    if calibration.get('retained_scene'):
+        return 'Initial execution loads the supplied retained accepted Blender scene. Inspect its inventory, then edit incrementally.'
+    if calibration.get('measurement_mesh'):
+        return 'Initial execution loads the supplied measurement mesh. It is not a pre-existing semantic part graph.'
+    return ('Initial execution starts from an EMPTY scene: zero target meshes, no retained asset and no measurement initializer. '
+        'Create the complete first named-part model from the supplied RGB and estimated camera/scale evidence. '
+        'scene_edit_mode=incremental describes later accepted executions, not an existing initial asset. '
+        'After a rejected first construction there is still no accepted scene; submit a complete corrected construction.')
+
+
 def configure_appearance(calibration: dict) -> None:
     """Use editable authored appearance by default; projection is an ablation.
 
@@ -304,8 +316,9 @@ async def run_viga(output: Path, calibration: dict, *, key: str, endpoint: str,
                    model: str | None=None, reasoning_effort: str | None=None, rounds: int=6, transport=None, seed_code: str | None=None,
                    online_context: dict | None=None, resume_memory: list | None=None, replay_code: str | None=None):
     import numpy as np
-    from policy.agent_gateway import AgentConfig
-    config=AgentConfig.from_env('reconstruction')
+    from harness.authentication import authentication_mode, harness_config
+    auth_mode=authentication_mode()
+    config=harness_config(auth_mode,'reconstruction')
     verifier_inspections=int(os.getenv('VIGA_VERIFIER_EXTRA_INSPECTIONS','2'))
     if verifier_inspections not in (0,1,2):raise ValueError('Verifier extra inspections must be 0, 1 or 2')
     model=model or config.model
@@ -325,12 +338,18 @@ async def run_viga(output: Path, calibration: dict, *, key: str, endpoint: str,
     from policy.verification_evidence import observation_signature
     current_observations=observation_signature(output,calibration)
     from openai import OpenAI
-    transport=transport or AstraResponses(output,reasoning_effort=reasoning_effort)
+    from policy.account_tool_transport import CodexToolTransport
+    transport=transport or (CodexToolTransport(output,reasoning_effort=reasoning_effort)
+        if auth_mode=='chatgpt' else AstraResponses(output,reasoning_effort=reasoning_effort))
     # Preserve original upstream run/update-memory methods, replacing only I/O.
     generator_module.get_model_response=lambda c,a,n: transport.call('generator',c,a,n)
     verifier_module.get_model_response=lambda c,a,n: transport.call('verifier',c,a,n)
     factory=lambda **kw:OpenAI(**kw,max_retries=0,timeout=float(os.getenv('VIGA_API_TIMEOUT','600')),
                               default_headers={'User-Agent':'active-reconstruction-agent/0.1'})
+    if isinstance(transport,CodexToolTransport):
+        # Upstream constructs a client, but every model call uses transport.call.
+        # Avoid creating an API client or touching a credential in account mode.
+        factory=lambda **kw:types.SimpleNamespace(authentication='chatgpt')
     generator_module.OpenAI=verifier_module.OpenAI=factory
 
     class CalibratedExecutor(executor_module.Executor):
@@ -597,6 +616,8 @@ async def run_viga(output: Path, calibration: dict, *, key: str, endpoint: str,
             from policy.visual_context import calibration_for_model
             model_calibration=calibration_for_model(calibration)
             content=[{'type':'text','text':'Measured calibration: '+json.dumps(model_calibration)}]
+            if agent_type=='generator':
+                content.append({'type':'text','text':'INITIAL SCENE STATE: '+initial_scene_contract(calibration)})
             if agent_type=='generator' and calibration.get('measured_completion_observations'):
                 from policy.acquired_image_tool import acquisition_catalog
                 content.append({'type':'text','text':'All already acquired RGB-D records (observation_index is NOT review view_id): '+

@@ -11,18 +11,30 @@ import numpy as np
 import trimesh
 
 
-def metrics(pred,gt,n=10000):
+def metrics(pred,gt,n=10000,closest_backend='trimesh'):
     if n<1 or not all(len(m.faces) and np.isfinite(m.vertices).all() and m.area>0 for m in (pred,gt)):
         raise ValueError('Surface distance needs finite, nonempty positive-area meshes and samples')
     a,fa=trimesh.sample.sample_surface(pred,n,seed=0)
     b,fb=trimesh.sample.sample_surface(gt,n,seed=1)
     def distance(mesh,points):
+        if closest_backend=='open3d':
+            import sys
+            from project_paths import WORKSPACE
+            sys.path.insert(0,str(WORKSPACE/'omnisugar/software/open3d-baseline-py311'))
+            import open3d as o3d
+            scene=o3d.t.geometry.RaycastingScene()
+            scene.add_triangles(o3d.core.Tensor(np.asarray(mesh.vertices,dtype=np.float32)),
+                o3d.core.Tensor(np.asarray(mesh.faces,dtype=np.uint32)))
+            result=scene.compute_closest_points(o3d.core.Tensor(np.asarray(points,dtype=np.float32)))
+            return np.linalg.norm(points-result['points'].numpy(),axis=1),result['primitive_ids'].numpy().astype(int)
+        if closest_backend!='trimesh':raise ValueError('Unknown closest-triangle backend')
         chunks=[trimesh.proximity.closest_point(mesh,chunk) for chunk in np.array_split(points,20)]
         return np.concatenate([v[1] for v in chunks]),np.concatenate([v[2] for v in chunks])
     da,ia=distance(gt,a);db,ib=distance(pred,b)
     if not np.isfinite(np.r_[da,db]).all():
         raise ValueError('Nearest-triangle evaluation returned nonfinite distances')
     report={'sample_count_per_mesh':n,'sampling_seeds':[0,1],
+        'closest_triangle_backend':closest_backend,
         'protocol':'Area-uniform samples to complete opposite triangular surface; symmetric unsquared mean; fixed canonical metric frame, no ICP/rescaling. Separate from primary sampled-point Chamfer.',
         'GT_read':True,'online_feedback_allowed':False}
     for key,values in [('pred_to_gt',da),('gt_to_pred',db),('symmetric',np.r_[da,db])]:
@@ -31,6 +43,8 @@ def metrics(pred,gt,n=10000):
             'p99':float(np.quantile(values,.99)*1000),'sampled_max':float(values.max()*1000)}
     for threshold in (1,2,5,10):
         precision=float((da<=threshold*.001).mean());recall=float((db<=threshold*.001).mean())
+        report[f'precision_at_{threshold}mm']=precision
+        report[f'recall_at_{threshold}mm']=recall
         report[f'fscore_at_{threshold}mm']=2*precision*recall/max(precision+recall,1e-12)
     report['normal_consistency_unoriented']=float((np.abs((pred.face_normals[fa]*gt.face_normals[ia]).sum(axis=1)).mean()+
         np.abs((gt.face_normals[fb]*pred.face_normals[ib]).sum(axis=1)).mean())/2)

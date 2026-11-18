@@ -316,7 +316,7 @@ def select_surface_views(triangles,data,visibility,robot_visibility=None,return_
     if source_anchors:
         labels,applied=anchor_face_labels(labels,scores,triangles,data,source_anchors)
         report['explicit_image_source_anchors']=applied
-        report['anchor_scope']='Manual acquired-image patches after automatic label optimization; no changed geometry or relaxed evidence veto. Energy history describes pre-anchor labels.'
+        report['anchor_scope']='Acquired-image source anchors after automatic label optimization; their caller records selection provenance. No changed geometry or relaxed evidence veto. Energy history describes pre-anchor labels.'
     report.update(visibility_samples_tested=tested,face_samples=4,projected_resolution_used=True,
         measured_depth_views=sum(d[1] is not None for d in data),depth_rejected_face_sources=depth_rejected,depth_tolerance_m=depth_tolerance_m,
         selection_colour_domain='corrected' if colour_transform is not None else 'input_RGB',

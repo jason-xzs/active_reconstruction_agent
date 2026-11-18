@@ -1,0 +1,143 @@
+{
+  "version": "2026-11-18-v12",
+  "scope": "Shipped, object-independent operating procedures. These are part of the harness implementation, not benchmark-specific learned examples or a model weight update.",
+  "rules": [
+    {
+      "id": "prioritize_geometry_and_editable_structure",
+      "purpose": "reconstruction",
+      "requires_tools": [
+        "inspect_asset",
+        "inspect_components",
+        "record_review",
+        "restore_asset_version"
+      ],
+      "instruction": "Prioritize missing observed surfaces, incorrect scale/shape, robot contamination, and wrong component ownership because these affect geometry, completeness or local editing. Check overall material/color identity from overview photos, but do not require intrinsic albedo recovery or exact brightness matching under changing illumination. Distinguish a gross material/color transfer error from ordinary shading. Geometry distances, geometric coverage and dimensions do not directly depend on mesh color; photo appearance scores can change with geometry, pose, color and lighting together. Choose a color correction only with a localized source-supported defect and a plausible corrective operation. Do not repeat an unchanged cosmetic edit or acquire another overview solely because brightness differs. If no supported useful correction remains, report remaining limitations in the final review rather than inventing geometry or treating a small color mismatch as proof of a failed grasp. No new numerical acceptance threshold is introduced.",
+      "regression_tests": [
+        "tests/test_harness_workflows.py",
+        "tests/test_surface_coverage_metrics.py"
+      ]
+    },
+    {
+      "id": "separate_missing_geometry_from_region_ownership",
+      "purpose": "reconstruction",
+      "requires_tools": [
+        "inspect_view",
+        "inspect_components",
+        "group_components",
+        "reconstruct",
+        "compare_asset_versions"
+      ],
+      "instruction": "For a missing thin feature, inspect its source pixels and depth, then distinguish missing geometry from wrong part ownership. If the measured feature is present but fusion erased detail, reconstruct(voxel_m=0.0005) now changes the actual fusion grid while retaining the truncation range and existing estimated poses for identical photos; inspect the reported resolution and compare candidates. Finer fusion increases mesh size and cannot fix absent measurements or wrong poses. If the geometry exists but SAM chooses only a cap or leaks onto a neighbor, use explicit include/exclude polygons in group_components from full inspect_view coordinates, covering visible shaft and cap. Keep component identity stable across viewpoint changes; screen quadrants are not identities. Trace complementary visible surfaces and inspect the actual exported groups. A successful edit command or more assigned triangles is not proof of correct semantic ownership. If a broad frame/panel region also includes a clearly distinct selected peg, specify exclude_component_names on the broad component. These named exclusions are applied only in shared views; no automatic small-mask precedence is assumed. Inspect the resulting actual masks and groups; an exclusion cannot repair a badly drawn region or absent geometry. group_components returns component_coverage: distinguish visible_without_component_mask from conflicting_component_votes and faces not visible in accepted depth. Review the listed existing views and include missing observed sides before requesting new photos. No fixed 2-4-view cap applies. An editing unit need not be detachable or separately manufactured: preserve meaningful visible functional regions even if their joining seam is hidden. Color alone is insufficient, but a clearly shaped handle/control/insert is not invalid merely because removability is unknown.",
+      "regression_tests": [
+        "tests/test_component_regions.py",
+        "tests/test_pose_reuse.py",
+        "tests/test_observed_components.py"
+      ]
+    },
+    {
+      "id": "use_specific_robot_path_failure",
+      "purpose": "manipulation",
+      "requires_tools": [
+        "execute_control"
+      ],
+      "instruction": "When robot_path_rejections is supplied, read the actual violated constraint and conflicting robot links. Inter-arm interference is different from failing to reach the requested pose. Consider a different route/orientation or a model-selected idle-arm repositioning, rather than repeatedly changing the same blocked hand position. Preserve the motion checks and use current images/state; no automatic parking or grasp macro is provided.",
+      "regression_tests": [
+        "tests/test_path_rejection_feedback.py"
+      ]
+    },
+    {
+      "id": "mask_only_changes_preserve_pose_by_default",
+      "purpose": "reconstruction",
+      "requires_tools": [
+        "reconstruct",
+        "compare_asset_versions"
+      ],
+      "instruction": "For the same raw RGB-D photographs, mask-only reconstruction now preserves the prior estimated poses and fused view set by default. This isolates segmentation changes; it does not certify the old poses. Request reestimate_poses=true explicitly when the evidence implicates alignment. New photographs always require new pose inference. Compare the exported candidates before choosing; a clean mask does not make geometry or colors correct automatically.",
+      "regression_tests": [
+        "tests/test_pose_reuse.py",
+        "tests/test_candidate_comparison.py"
+      ]
+    },
+    {
+      "id": "compare_candidates_on_same_source_pixels",
+      "purpose": "reconstruction",
+      "requires_tools": [
+        "compare_asset_versions",
+        "restore_asset_version",
+        "inspect_asset"
+      ],
+      "instruction": "Before retaining a changed candidate when another completed version is available, call compare_asset_versions. Inspect A/B renders beside the SAME original photograph, coverage and paired color/depth errors. More fused views are not sufficient. Read mask-disputed regions against raw RGB before deciding which mask is correct. Compare candidate mesh+pose hypotheses; these source-consistency numbers are not independent GT accuracy. Retain the photo-supported choice, restore if warranted, and state remaining ambiguity. An earlier asset lacking new observations still requires a current-input rebuild.",
+      "regression_tests": [
+        "tests/test_candidate_comparison.py"
+      ]
+    },
+    {
+      "id": "inspect_actual_mask_then_exact_exclusion",
+      "purpose": "reconstruction",
+      "requires_tools": [
+        "inspect_capture_mask",
+        "exclude_capture_region",
+        "revise_capture_mask",
+        "reconstruct",
+        "inspect_asset"
+      ],
+      "instruction": "SAM seed changes can leave robot fragments even when negative seed pixels are excluded. Inspect the actual raw/masked crop returned by capture or mask revision. Trace contamination through all contributing source views, not just the render where it appears. For a visibly identified residual robot region use exact polygon exclusion, inspect retained pixels, rebuild and inspect the asset. Never classify all gray/dark pixels as robot.",
+      "regression_tests": [
+        "tests/test_capture_mask_edits.py",
+        "tests/test_harness_workflows.py"
+      ]
+    },
+    {
+      "id": "saved_cameras_and_current_inputs",
+      "purpose": "reconstruction",
+      "requires_tools": [
+        "capture_views",
+        "reconstruct",
+        "inspect_asset"
+      ],
+      "instruction": "Seeing an image is not saving a reconstruction measurement. For robot acquisition save both top and wrist_right observations and verify their actual fusion. After a capture or mask change the old mesh is stale; rebuild before treating it as the current result. Fixed-photo tasks retain their declared input set.",
+      "regression_tests": [
+        "tests/test_unknown_workflow_audit.py",
+        "tests/test_uncalibrated_workspace.py"
+      ]
+    },
+    {
+      "id": "geometry_color_and_part_evidence",
+      "purpose": "reconstruction",
+      "requires_tools": [
+        "inspect_asset",
+        "inspect_view",
+        "inspect_components",
+        "restore_asset_version"
+      ],
+      "instruction": "Fused-view count and depth consistency do not certify correct surface coverage, colors or component identity. Compare original photos with the current rendered asset. A meaningful shaft includes its visible body, not only its tip. After editing inspect regenerated exported-component evidence; preserve uncertainty when observations do not distinguish boundaries. If a candidate edit is ineffective or harmful, use restore_asset_version to return to the preferred completed version and inspect it; do not retain a worse edit merely because it exported successfully. When reverting a reconstruction caused by mask changes, restore_masks=true can recover its matching masks only if the acquired photos are identical. It cannot remove newly acquired photos.",
+      "regression_tests": [
+        "tests/test_inspection_evidence.py",
+        "tests/test_uncalibrated_workspace.py"
+      ]
+    },
+    {
+      "id": "measured_feedback_across_fresh_turns",
+      "purpose": "manipulation",
+      "requires_tools": [
+        "execute_control",
+        "inspect_grasp_evidence"
+      ],
+      "instruction": "A submitted motion is not a successful motion. Use the current measured state, recent tool failures and grasp-attempt history. Do not repeat a rejected or failed approach unchanged. Judge holding from actual image change and supported lift; preserve the distinction between visual holding and reconstruction registration.",
+      "regression_tests": [
+        "tests/test_capture_mask_edits.py",
+        "tests/test_rgb_control_contract.py"
+      ]
+    },
+    {
+      "id": "frame_common_surface_before_closeup",
+      "purpose": "reconstruction",
+      "requires_tools": [
+        "capture_views",
+        "inspect_capture_mask",
+        "inspect_asset"
+      ],
+      "instruction": "Check capture image_boundary_contacts and raw context. A large recognizable fragment at the image edge is not a complete or overlapping view. When wrist frames are rejected, inspect whether the gripper occludes shared surfaces and whether the target is truncated; choose your own movement to obtain a wider, fully framed overlap with an accepted view before seeking another closeup. Preserve useful partial photos, but do not count saved wrist photos as a successful camera bridge. No hidden camera transform or motion macro is supplied."
+    }
+  ]
+}

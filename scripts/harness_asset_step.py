@@ -118,7 +118,8 @@ def main():
     report={'mesh_sha256':hashlib.sha256((out/'mesh.ply').read_bytes()).hexdigest(),
         'vertices':len(mesh.vertices),'faces':len(mesh.faces),'watertight':bool(mesh.is_watertight),
         'extents_m':mesh.extents.tolist(),'review_pairs':pairs,'reference_geometry_used':False,
-        'full_asset_accepted':False,'API_calls':0,'operation':'edit' if a.previous else 'measured_build',
+        'full_asset_accepted':None,'acceptance_status':'not_assessed',
+        'API_calls':0,'operation':'edit' if a.previous else 'measured_build',
         'scope':'Valid editable export and acquired-photo comparisons; missing surfaces and semantic parts require review.'}
     report['scene_objects']=json.loads((out/'checkpoint_state.json').read_text())['objects']
     if group_pairs:

@@ -11,6 +11,23 @@ MIN_STANDOFF = .22
 MAX_STANDOFF = .42
 
 
+def camera_focus(state, fallback=None):
+    """Aim at the estimated object origin, not the top grasping surface.
+
+    The top surface can be far above the centre of a tall object. A finite
+    surface prior is allowed only while object initialization is unavailable.
+    This function selects an aiming prior; it never certifies held registration
+    or authorizes a reconstruction measurement.
+    """
+    for value in (state.get('object_center_xyz'), state.get('surface_center_xyz'), fallback):
+        if value is None:
+            continue
+        point = np.asarray(value, dtype=float)
+        if point.shape == (3,) and np.isfinite(point).all():
+            return point.copy()
+    raise ValueError('No finite measured camera focus or initialization prior')
+
+
 def matrix_from_wxyz(q):
     return Rotation.from_quat(np.asarray(q)[[1,2,3,0]]).as_matrix()
 

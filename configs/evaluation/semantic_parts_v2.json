@@ -1,0 +1,43 @@
+{
+  "version": "2026-11-17-semantic-units-with-observable-alternatives",
+  "authority": "User: Refer to Procedura; primary requirement is meaningful independently editable components, not hidden manufacturing CAD decomposition",
+  "source": "https://arxiv.org/html/2608.26238v1",
+  "source_scope": "Procedura motivates named parts and reports blind semantic/geometric/aesthetic judging. The component-specific audit below is our task protocol, not a copied Procedura numerical metric.",
+  "reference_preparation": {
+    "inputs": "source photographs only; no CAD part tree, no method outputs",
+    "annotators": "independent annotation and disagreement review required before formal scoring",
+    "unit": "A visible meaningful editing unit; allow frozen alternative decompositions when the source photos cannot distinguish ownership",
+    "invisible_interfaces": "allow explicit alternatives; do not require a speculative manufacturing split",
+    "repeated_instances": "separate instances only where observations establish identity",
+    "status": "protocol_defined; per-object photo-only inventories must still be frozen before future candidate review",
+    "allowed_alternatives": "Represent a compound frame versus separable ribs as alternative target sets of ONE semantic unit when images permit both. Do not simultaneously require both decompositions."
+  },
+  "primary_checks": [
+    "Important visible semantic targets are represented",
+    "A named group covers one coherent intended target rather than unrelated fragments",
+    "Identity is consistent in complementary views",
+    "Dimension/translation/removal/material instructions affect the intended target",
+    "Untargeted geometry and material assignments remain unchanged",
+    "Unknown or inferred geometry and boundaries are explicitly labeled"
+  ],
+  "outcomes": [
+    "supported",
+    "incorrect",
+    "insufficient_observation"
+  ],
+  "aggregation": "Count required semantic units once. A unit is supported if every target in at least one predeclared acceptable option is supported. Independent editing needs unique predicted groups across different units. Never compare this denominator to the prior target count as an accuracy gain.",
+  "edit_probes": {
+    "dimension_factor": 1.1,
+    "translation_m": 0.005,
+    "removal": true,
+    "material_replacement": true,
+    "restore_between_probes": true
+  },
+  "secondary_metrics": [
+    "whole-object surface distance and F@1/2/5mm",
+    "held-out appearance",
+    "CAD correspondence at 2mm/80% and 5mm with sensitivity"
+  ],
+  "current_evidence_status": "Existing masks are generator hypotheses; they cannot independently certify semantic success. Edit execution logs alone are insufficient.",
+  "development_history": "Addresses forced splitting of an ambiguously joined cross-frame in v1. Prior v1 results and inventories remain unchanged; this protocol is for newly frozen inventories."
+}

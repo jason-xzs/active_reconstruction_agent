@@ -284,7 +284,7 @@ class ImagePerception:
         if review_masks is not None:
             prompt+='\nSEGMENTATION REPAIR: The supplied images are zoomed target crops, each followed by its current predicted mask overlay: retained pixels are unchanged, rejected pixels are darkened. All returned coordinates are normalized 0..1000 within the SUPPLIED CROP; the wrapper converts them to full-image coordinates. Compare original RGB with dark excluded areas. Place a positive point directly INSIDE each visibly omitted target material patch, not merely in the nearby body or a contrasting nose/tip. Include the main body too. Never mark true openings, background or robot as target. A high SAM score does not establish a correct mask.'
             prompt+='\nAlso audit FALSE POSITIVES inside the existing mask: unchanged bright pixels can be background seen through holes, not target. When RGB and other views identify table/background through an opening, put a negative point in its interior. Preserve the surrounding object and actual recessed target surfaces. Do not infer an aperture from darkness alone.'
-            prompt+='\nEach review crop is displayed as an exact 512 by 512 square for pixel localization. Return x and y relative to this displayed square, both normalized to 0..1000. The wrapper restores the original aspect ratio and original full-image coordinates; do not infer 3D shape or dimensions from this display resize.'
+            prompt+='\nEach review crop is displayed as an exact 1000 by 1000 square. Return pixel x and y in this displayed square, each 0..1000; pixel coordinates and normalized coordinates are identical here. The wrapper restores the original aspect ratio and original full-image coordinates; do not infer 3D shape or dimensions from this display resize.'
             if crop_boxes is not None:
                 prompt+='\nThe preceding localization produced an invalid segmentation. An empty mask overlay means rejection, NOT absence of the visible target. Empty-mask crops use the preceding predicted box only as a search region; correct the target identity from RGB. Put positive points well inside material and negative points well inside actual background; do not put opposite labels on the same pixel or adjacent ambiguous boundaries.'
             if rejected_prompts:
@@ -302,7 +302,7 @@ class ImagePerception:
                     crop=rejected_mask_crop(crop_boxes.get(r['camera']),w,h)
                 x0,y0,x1,y1=crop;review_crops[r['camera']]=[x0,y0,x1-x0,y1-y0,w,h]
                 original=self.output/'vision'/f'mask_review_{self.calls:02d}_{index:02d}_original.png'
-                Image.fromarray(array).crop(crop).resize((512,512),Image.Resampling.LANCZOS).save(original)
+                Image.fromarray(array).crop(crop).resize((1000,1000),Image.Resampling.LANCZOS).save(original)
                 content.append({'type':'input_text','text':'Camera '+r['camera']+' original RGB CROP. Return coordinates within this supplied crop.'})
                 content.append({'type':'input_image','image_url':'data:image/png;base64,'+base64.b64encode(original.read_bytes()).decode()})
                 overlay=self.output/'vision'/f'mask_review_{self.calls:02d}_{index:02d}.png'
@@ -310,11 +310,11 @@ class ImagePerception:
                 if not len(x) and previous:
                     from sensing.grounding_prompt_overlay import prompt_overlay
                     annotated,points=prompt_overlay(array,crop,previous)
-                    annotated.save(overlay);review_prompt_points[r['camera']]=points
+                    annotated.resize((1000,1000),Image.Resampling.LANCZOS).save(overlay);review_prompt_points[r['camera']]=points
                     description='Rejected preceding prompts for '+r['camera']+'. Green P / red N are uncertain old target/background hypotheses, NOT accepted segmentation. Correct any mislabeled material using the unmarked RGB.'
                 else:
                     array[~mask]=(array[~mask]*.12).astype(np.uint8)
-                    Image.fromarray(array).crop(crop).resize((512,512),Image.Resampling.LANCZOS).save(overlay)
+                    Image.fromarray(array).crop(crop).resize((1000,1000),Image.Resampling.LANCZOS).save(overlay)
                     description='Current mask overlay for '+r['camera']+'. Check both wrongly excluded target parts AND wrongly retained background inside openings. Darkening encodes exclusion, not object material.'
                 content.append({'type':'input_text','text':description})
                 content.append({'type':'input_image','image_url':'data:image/png;base64,'+base64.b64encode(overlay.read_bytes()).decode()})
@@ -368,7 +368,7 @@ class ImagePerception:
                 from sensing.mask_review_coordinates import restore_full_image_grounding
                 result=restore_full_image_grounding(result,review_crops)
             (self.output/'vision'/f'grounding_{self.calls:02d}.json').write_text(json.dumps({'prompt':prompt,'camera_ids':[r['camera'] for r in records],'images':[r['rgb'] for r in records],'result':result,'crop_result':crop_result,'review_crops_xywh_fullwh':review_crops,
-                'review_display_resize':'512_square_normalized_xy_invert_to_original_crop' if review_crops else None,
+                'review_display_resize':'1000_square_pixel_xy_invert_to_original_crop' if review_crops else None,
                 'rejected_prompt_overlay_points':review_prompt_points,'target_identity_reference':identity},indent=2))
             return result['cameras']
         except Exception as e:
@@ -668,7 +668,12 @@ class ImagePerception:
                     depth_pose=np.eye(4);depth_pose[:3,3]=self.origin
                     depth_audit=static_audit;static_bootstrap=True
             if depth_pose is None and getattr(self,'depth_tracker',None) is not None:
-                depth_pose,depth_audit=self.depth_tracker.track(depth_points,depth_normals,prior)
+                anchor_check=None
+                if independently_grounded and os.getenv('MEASURED_HISTORY_OVERLAP','0')=='1':
+                    from sensing.measured_depth import registered_map_visibility
+                    anchor_check=lambda pose:registered_map_visibility(self.depth_tracker.reference,pose,records,masks,depths)
+                depth_pose,depth_audit=self.depth_tracker.track(depth_points,depth_normals,prior,
+                    historical_visibility=anchor_check)
             if depth_pose is not None:
                 solution=(depth_pose,depth_audit['correspondences'])
             elif use_episode_map:

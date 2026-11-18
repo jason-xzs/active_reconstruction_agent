@@ -623,6 +623,7 @@ def bake_observed_texture(meshes, observations, output, quality='legacy',prior_o
     # less than 2 mm behind the first surface to receive the same photograph.
     ray_visibility=bool(data) and quality in ('ray_visible_clean','adaptive_clean','surface_uv_clean','coherent_clean')
     ray_counts={'tested':0,'occluded_or_missed':0}
+    mask_support_report=None
     if ray_visibility:
         import sys
         sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'src'))
@@ -631,6 +632,13 @@ def bake_observed_texture(meshes, observations, output, quality='legacy',prior_o
         triangles=np.arange(len(triangle_vertices)).reshape(-1,3)
         surface_visibility=ModelRayVisibility(triangle_vertices,triangles)
         ray_counts['engine']=surface_visibility.engine
+        import os
+        # Full-image expansion is experimental: generated-surface agreement
+        # alone can repeat tracking/shape errors at silhouettes. Explicit
+        # Agent-selected native photo patches retain their separate local gate.
+        if os.getenv('TEXTURE_MEASURED_MASK_REPAIR','0')=='1':
+            from geometry.texture_mask_support import repair_texture_masks
+            data,mask_support_report=repair_texture_masks(data,observations,surface_visibility,robot_visibility,output)
     normalized=False
     surface_labels=None;selection_report=None;inference_report=None;inferred_samples=None;inferred_colors=None
     seam_offsets=None;seam_report=None;texel_sources=None;texel_anchor_report=None;reference_correspondences={}
@@ -847,6 +855,7 @@ def bake_observed_texture(meshes, observations, output, quality='legacy',prior_o
             'rotation_lighting':{'applied':any(c is not None for c in illumination),
                 'scope':'Bounded rotation-identified relative diffuse reflectance; ambient gauge fixed, not absolute albedo or full PBR.'},
             'inferred_material':inference_report,
+            'measured_mask_support':mask_support_report,
             'surface_coherent_selection':selection_report,
             'projection_workload':{'unculled_source_texel_pairs':len(data)*len(points),
                 'projected_source_texel_pairs':projection_candidates,

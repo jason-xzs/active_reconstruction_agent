@@ -21,6 +21,9 @@ def reference_montage(views,inputs,tile_size=320):
 
 def fixture_pose_provenance(calibration):
     protocol=calibration.get('input_protocol',{})
+    if isinstance(protocol,dict) and protocol.get('estimated_relative_poses') is True:
+        if protocol.get('known_camera_extrinsics_supplied') is not False:raise ValueError('Conflicting estimated pose provenance')
+        return dict(GT_pose_used_for_generation=False,pose_information_scope='Relative poses and scale estimated from the shared RGB-D observations; no known extrinsics')
     if isinstance(protocol,dict) and protocol.get('static_fixture_calibration') is True:
         value=protocol.get('target_GT_pose_used')
         if type(value) is bool:

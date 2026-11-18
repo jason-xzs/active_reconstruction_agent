@@ -1,0 +1,91 @@
+{
+  "version": "2026-11-16",
+  "scope": "Development protocol; freeze final method before multi-object paired claims",
+  "research_contract": "configs/research_contract.json",
+  "model": "gpt-6-sol",
+  "reasoning_effort": "medium",
+  "sensor": {
+    "width": 640,
+    "height": 480,
+    "grasp": [
+      "top",
+      "wrist_left"
+    ],
+    "reconstruction": [
+      "top",
+      "wrist_right"
+    ],
+    "known_extrinsics": false,
+    "online_object_GT": false
+  },
+  "available_controllers": [
+    "codex-harness",
+    "code-as-policies adapted official LMP"
+  ],
+  "unimplemented_active_baselines": [
+    "uniform unknown-extrinsic policy",
+    "geometric NBV unknown-extrinsic policy"
+  ],
+  "deferred": [
+    "C2 analytic view objective and benefit",
+    "real robot",
+    "memory accuracy improvement"
+  ],
+  "memory": {
+    "mode": "frozen",
+    "requirement": "same frozen experience library hash for paired runs; verify actual input retrieval"
+  },
+  "initial_conditions": [
+    {
+      "id": "positive",
+      "offset_xy_m": [
+        0.01,
+        -0.01
+      ],
+      "yaw_deg": 20
+    },
+    {
+      "id": "negative",
+      "offset_xy_m": [
+        -0.01,
+        0.01
+      ],
+      "yaw_deg": -20
+    }
+  ],
+  "engineering_objects": [
+    "035_power_drill",
+    "051_large_clamp",
+    "53461_a5942665"
+  ],
+  "smoke_objects": [
+    "cube"
+  ],
+  "quotas": {
+    "requests": null,
+    "total_tokens": null,
+    "usage_accounting": true
+  },
+  "iteration_limits": {
+    "physical_decisions": 64,
+    "asset_versions": 6,
+    "capture_views": 12,
+    "grasp_attempts": 3
+  },
+  "failure_policy": "Every started trial retained. Infrastructure failures separately disclosed, never treated as method success. Do not fabricate unstarted cells.",
+  "metrics": [
+    "raw and whole-rigid-aligned surface distance, F@1/2/5mm",
+    "held-out appearance under shared evaluation cameras and masks",
+    "visible surface coverage; semantic component coverage/identity and boundary coherence; auxiliary CAD correspondence",
+    "isolated edit execution separate from correct-identity editing",
+    "views, wall time, API calls and reported tokens"
+  ],
+  "acceptance": {
+    "full_asset": "user review plus explicit observed defects; no universal scalar threshold approved",
+    "part_diagnostic": "Auxiliary CAD one-to-one matching; 2mm/80% are developer settings with 5mm and sensitivity",
+    "primary_parts": "Source-photo semantic inventory and correct-target isolated edits; uncertainty explicit; no requirement to recover invisible manufacturing boundaries",
+    "semantic_reference_status": "not_yet_frozen; no primary semantic pass rate claimed"
+  },
+  "formal_test_ready": false,
+  "paper_main_method": "implemented active reconstruction and component edits; analytic C2 excluded"
+}

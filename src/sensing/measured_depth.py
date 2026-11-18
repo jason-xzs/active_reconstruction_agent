@@ -397,7 +397,7 @@ def split_depth_views(records):
     return train,hold[1]
 
 
-def register_surface(reference,reference_normals,observed,observed_normals,prior):
+def register_surface(reference,reference_normals,observed,observed_normals,prior,*,historical_visibility=None):
     """Point-to-plane ICP with blocked-point holdout and observability checks.
 
     A small residual on one plane is insufficient: the scaled six-dimensional
@@ -433,9 +433,23 @@ def register_surface(reference,reference_normals,observed,observed_normals,prior
         holdout_plane_rmse_m=float(np.sqrt(np.mean(error[hold]**2))) if hold.any() else None,
         holdout_distance_p90_m=float(np.quantile(dist[hold],.9)) if hold.any() else None,
         translation_update_m=float(shift),rotation_update_deg=float(np.degrees(angle)),scaled_singular_values=spectrum.tolist())
-    report['accepted']=bool(overlap>.35 and hold.sum()>=25 and report['holdout_plane_rmse_m']<.0018
+    quality=bool(hold.sum()>=25 and report['holdout_plane_rmse_m']<.0018
         and report['holdout_distance_p90_m']<.004 and shift<.025 and angle<.3)
-    report['reason']='registered' if report['accepted'] else 'heldout_or_motion_gate_failed'
+    overlap_ok=overlap>.35
+    report['overlap_basis']='fraction_of_current_surface'
+    # An exploratory view can retain ample full-rank old anchors while adding
+    # mostly NEW surface. The new points dilute current->map overlap. Only a
+    # fresh RGB-grounded, calibrated historical-visibility check may provide
+    # an alternative; it never bypasses rank, holdout, or motion checks.
+    if quality and not overlap_ok and historical_visibility is not None:
+        visible=historical_visibility(pose)
+        report['historical_overlap_check']=visible
+        overlap_ok=visible.get('accepted') is True
+        if overlap_ok:report['overlap_basis']='fresh_RGB_supported_historical_visibility'
+    report['quality_gates_passed']=quality
+    report['accepted']=bool(quality and overlap_ok)
+    report['reason']=('registered' if report['accepted'] else
+                      'insufficient_current_surface_overlap' if quality else 'heldout_or_motion_gate_failed')
     return (pose if report['accepted'] else None),report
 
 
@@ -447,8 +461,9 @@ class DepthSurfaceTracker:
         self.initial_count=len(points);self.accepted_packets=0
         self.integration_stride=integration_stride
 
-    def track(self,points,normals,prior,commit=False):
-        pose,report=register_surface(self.reference,self.normals,points,normals,prior)
+    def track(self,points,normals,prior,commit=False,*,historical_visibility=None):
+        pose,report=register_surface(self.reference,self.normals,points,normals,prior,
+            historical_visibility=historical_visibility)
         report['fixed_initial_points']=self.initial_count;report['map_points']=len(self.reference)
         report['map_scope']='Initial anchor never moved; added surfaces depend on accepted poses, not globally optimized.'
         if pose is not None and commit:

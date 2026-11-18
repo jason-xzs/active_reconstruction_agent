@@ -19,7 +19,8 @@ def reuse_same_capture(reference,records,target):
         # Reuse the FINAL full-image pixel labels, not the earlier rejected
         # segmentation or its crop coordinates. Current SAM still checks them.
         from sensing.mask_review_coordinates import restore_full_image_grounding
-        if (saved.get('review_display_resize')!='512_square_normalized_xy_invert_to_original_crop'
+        if (saved.get('review_display_resize') not in ('512_square_normalized_xy_invert_to_original_crop',
+                                                      '1000_square_pixel_xy_invert_to_original_crop')
                 or not saved.get('crop_result')):
             return None,{'accepted':False,'reason':'unverified_review_coordinate_contract'}
         restored=restore_full_image_grounding(saved['crop_result'],saved['review_crops_xywh_fullwh'])

@@ -72,9 +72,9 @@ def snapshot_source(job: Path, command: list[str]) -> tuple[Path, list[str]]:
     """
     paths = sorted(set(
         list((ROOT/'src').rglob('*.py')) + list((ROOT/'scripts').glob('*.py')) +
-        list((ROOT/'scripts').glob('*.ts')) + list((ROOT/'scripts').glob('*.sh')) +
+        list((ROOT/'scripts').glob('*.ts')) + list((ROOT/'scripts').glob('*.sh')) + list((ROOT/'configs/evaluation').glob('*.json')) +
         list((ROOT/'prompts').glob('*.txt')) + list((ROOT/'prompts').glob('*.py')) + list(ROOT.glob('requirements*.txt')) +
-        [ROOT/'run.sh', ROOT/'configs/perception_models.json']))
+        [ROOT/'run.sh', ROOT/'configs/perception_models.json',ROOT/'configs/harness_workflows.json',ROOT/'configs/research_contract.json']))
     runtime=ROOT/'.runtime';runtime.mkdir(exist_ok=True)
     frozen=runtime/uuid.uuid4().hex
     frozen.mkdir(mode=0o700)
@@ -96,22 +96,28 @@ def snapshot_source(job: Path, command: list[str]) -> tuple[Path, list[str]]:
         return str(frozen/relative)
     frozen_command=[remap(argument) for argument in command]
     from policy.agent_gateway import AgentConfig
-    config=AgentConfig.from_env()
-    from runtime.request_budget import limits,budget_path
+    from harness.authentication import harness_config
+    account=os.getenv('HARNESS_AUTH_MODE')=='chatgpt'
+    config=harness_config('chatgpt',None) if account else AgentConfig.from_env()
+    role_configs={role:harness_config('chatgpt',role) if account else AgentConfig.from_env(role) for role in ('action','perception','reconstruction')}
+    from runtime.request_budget import limits,budget_path,budget_view
     ledger=budget_path(job)
+    saved_budget=json.loads(ledger.read_text()) if ledger.exists() else None
     (job/'source_manifest.json').write_text(json.dumps({
         'files_sha256': hashes, 'command': command,'executed_command':frozen_command,
         'original_code_root':str(ROOT),'execution_code_root':str(frozen),
         'model':config.model,'reasoning_effort':config.reasoning_effort,
-        'models_by_role':{role:{'model':AgentConfig.from_env(role).model,'reasoning_effort':AgentConfig.from_env(role).reasoning_effort} for role in ('action','perception','reconstruction')},
-        'python_request_budget_limits':json.loads(ledger.read_text())['limits'] if ledger.exists() else limits(),
-        'python_request_budget_ledger':str(ledger),
+        'models_by_role':{role:{'model':cfg.model,'reasoning_effort':cfg.reasoning_effort} for role,cfg in role_configs.items()},
+        'python_request_budget_limits':None if account else (saved_budget['limits'] if saved_budget else limits()),
+        'effective_model_request_budget_limits':None if account else (budget_view(saved_budget,config.model)[1] if saved_budget else limits()),
+        'python_request_budget_ledger':None if account else str(ledger),
         'method_parameters':{name:os.getenv(name,default) for name,default in {
             'RECONSTRUCTION_GEOMETRY':'code','RGBD_NUMERIC_ONLY':'0','RGBD_INITIAL_APPEARANCE':'none','RGBD_FULL_SHAPE_REVIEW':'0','AGENT_REUSE_EXPLORATION_POLICY':'0','AGENT_EXPLORATION_PROGRAM':'','RGB_MVS_SURFACE':'carving','RGB_MVS_MAX_VIEWS':'24','RGB_MVS_VIEW_SELECTION':'overlap_groups',
             'VIGA_VIEW_SIZE':'320','ONLINE_MODEL_GENERATOR_ROUNDS':'2','OBSERVED_TEXTURE_QUALITY':'legacy','RGB_MVS_TEXTURE':'adaptive_clean','VIGA_RESPONSE_STREAM':'0',
             'PERCEPTION_DEVICE':'cuda:2','RGB_TRACKING_GUARD':'0','RGB_RELOCALIZATION':'0','RGB_CODE_COORDINATE_GUIDES':'0','VIGA_INDEPENDENT_GRAY_REVIEW':'0',
             'RGB_TRACKING_MIN_STEPS':'8','RGB_TRACKING_MOTION_PIXELS':'16',
             'SAM_TEMPORAL_MASKS':'0',
+            'TEXTURE_MEASURED_MASK_REPAIR':'0',
             'RGB_MVS_INCREMENTAL_CHAIN':'0',
             'AGENT_SERVICE_RETRY_ATTEMPTS':'0'}.items()},
         'scope': 'Simulation and reconstruction subprocesses execute this frozen project-source copy. Assets, weights, vendor code and installed dependencies remain shared; this is not a hermetic environment. No credentials/environment files included.'

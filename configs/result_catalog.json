@@ -1,1 +1,55 @@
-{"version":1,"results":[]}
+{
+  "version": 1,
+  "results": [
+    {
+      "path": "outputs/teddy_sensor_loop",
+      "label": "玩偶：保留的机器人任务",
+      "scope": "已知实例的新物理任务；质量未通过完整资产验收，不计未知实例成功率。"
+    },
+    {
+      "path": "outputs/teddy_retained",
+      "label": "玩偶：原保留外观候选",
+      "scope": "开发阶段离线修复；未使用本轮新增静态近照。"
+    },
+    {
+      "path": "outputs/teddy_repair",
+      "label": "玩偶：新增近照诊断候选",
+      "scope": "额外 12 张静态理想标定 RGB-D 近照、人工 ROI、有界局部几何修正；嘴线改善，背部仍未通过；未晋升为自主机器人结果。"
+    },
+    {
+      "path": "outputs/teddy_back_repair",
+      "label": "玩偶：背部近照与局部拟合候选",
+      "scope": "额外静态近照累计 17 张（本轮新增 5，4 训练/1 验证），人工开发诊断；背部改善，头侧平斑与颜色过渡仍未通过；未替换机器人主候选。"
+    },
+    {
+      "path": "outputs/stage_repair",
+      "label": "滑台：18 个可编辑部件",
+      "scope": "静态诊断修复；可见外表面 18/18，含隐藏面的诊断 16/18；不认证精密装配配合。"
+    },
+    {
+      "path": "outputs/assembly_carriage",
+      "label": "带槽滑台：静态 RGB",
+      "scope": "代码重建与离线拟合；非机器人闭环。"
+    },
+    {
+      "path": "outputs/assembly_flange",
+      "label": "法兰轴套：静态 RGB",
+      "scope": "代码重建与离线拟合；细小结构仍有误差。"
+    },
+    {
+      "path": "outputs/assembly_clevis",
+      "label": "叉耳横销：静态 RGB",
+      "scope": "首轮代码重建；非陌生装配体完整性验证。"
+    },
+    {
+      "path": "experiments/procedura/stage",
+      "label": "Procedura-MV：完整流程输出",
+      "scope": "Sol/high、相同六张静态 RGB。12/12 计划部件、精修和上色完成；保留丝杠悬空警告。几何/部件完整性未通过；不是机器人闭环成功。"
+    },
+    {
+      "path": "experiments/baselines/stage_sol_same_input",
+      "label": "VIGA 建模模块：同 Sol / 六图对照",
+      "scope": "一个已知滑台开发案例、静态标定 RGB、无新增机器人任务。几何指标优于本例 Procedura-MV，但可见表面覆盖仅 2/18；不同计算量，不能推广为整体方法或 SOTA 排名。"
+    }
+  ]
+}

@@ -15,6 +15,8 @@ class ModelProxy:
         self.lock=threading.Lock();self.requests=0;self.tokens=0;self.handoff=False
         self.usage_seen={}
         self.budget_stop_reason=None
+        self.upstream_http_status=None
+        self.upstream_error_code=None;self.retry_after_seconds=None
         # A slow local MCP tool may yield through the CLI's code-mode wrapper.
         # Do not pay for repeated model polls while the host already knows that
         # no new evidence is ready. This does not skip any tool result.
@@ -39,7 +41,9 @@ class ModelProxy:
                         self.send_response(409);self.send_header('Content-Type','application/json');self.end_headers()
                         self.wfile.write(b'{"error":{"message":"Executor handoff","type":"harness_handoff"}}')
                         return
-                    body['max_output_tokens']=min(body.get('max_output_tokens') or 4096,4096)
+                    # Preserve the caller/provider response limit. The explicit
+                    # budget policy is the only local place allowed to cap it;
+                    # the user disabled those token quotas for the main model.
                     body['store']=False
                     with parent.reserve(body) as reservation:
                         request=urllib.request.Request(parent.config.base_url.rstrip('/')+'/responses',
@@ -61,17 +65,33 @@ class ModelProxy:
                                 data=response.read();parent.record_usage(reservation,json.loads(data));self.wfile.write(data)
                 except Exception as exc:
                     if isinstance(exc,BudgetExceeded):parent.budget_stop_reason=str(exc)
+                    upstream_status=getattr(exc,'code',None)
+                    if isinstance(upstream_status,int):parent.upstream_http_status=upstream_status
+                    if isinstance(exc,urllib.error.HTTPError):
+                        parent.upstream_error_code=None;parent.retry_after_seconds=None
+                        try:
+                            payload=json.loads(exc.read(65536));code=payload.get('error',{}).get('code')
+                            if code in ('insufficient_quota','billing_hard_limit_reached','rate_limit_exceeded'):
+                                parent.upstream_error_code=code
+                        except (ValueError,AttributeError,TypeError):pass
+                        try:
+                            retry_after=float(exc.headers.get('Retry-After','5'))
+                            parent.retry_after_seconds=retry_after if 0<=retry_after<=30 else None
+                        except (ValueError,TypeError,AttributeError):pass
                     with (Path(parent.output)/'harness_transport_errors.jsonl').open('a') as stream:
                         stream.write(json.dumps({'error_type':type(exc).__name__,
                             'content_encoding':self.headers.get('Content-Encoding'),
                             'transfer_encoding':self.headers.get('Transfer-Encoding'),
                             'content_length':self.headers.get('Content-Length'),
                             'received_model':body.get('model'),'expected_model':parent.config.model,
-                            'http_status':getattr(exc,'code',None)})+'\n')
+                            'http_status':getattr(exc,'code',None),
+                            'provider_error_code':getattr(parent,'upstream_error_code',None)})+'\n')
                     if not sent:
-                        self.send_response(429 if isinstance(exc,BudgetExceeded) else 502)
+                        status=429 if isinstance(exc,BudgetExceeded) else upstream_status if isinstance(upstream_status,int) else 502
+                        self.send_response(status)
                         self.send_header('Content-Type','application/json');self.end_headers()
-                        self.wfile.write(json.dumps({'error':{'message':type(exc).__name__,'type':'harness_transport'}}).encode())
+                        self.wfile.write(json.dumps({'error':{'message':type(exc).__name__,
+                            'type':'upstream_http_'+str(upstream_status) if isinstance(upstream_status,int) else 'harness_transport'}}).encode())
                 finally:self.close_connection=True
         self.server=ThreadingHTTPServer(('127.0.0.1',0),Handler)
         self.thread=threading.Thread(target=self.server.serve_forever,daemon=True);self.thread.start()
@@ -102,8 +122,9 @@ class ModelProxy:
             with ledger(self.output) as state:
                 rows=[(i,r) for i,r in enumerate(state['requests'])
                       if r['scope_output']==prefix or r['scope_output'].startswith(prefix+'/')]
+                episode_limits_disabled=state.get('model_policies',{}).get(body.get('model'),{}).get('episode_limits')=='disabled_by_user'
             self.tokens=sum(max(r.get('reported_tokens') or 0,self.usage_seen.get(i,0)) for i,r in rows)
-            if ((self.max_requests is not None and len(rows)>=self.max_requests)
+            if not episode_limits_disabled and ((self.max_requests is not None and len(rows)>=self.max_requests)
                     or (self.max_tokens is not None and self.tokens>=self.max_tokens)):
                 raise BudgetExceeded('Episode request/token threshold reached')
             reservation=RequestReservation(self.output,'codex_harness',body)

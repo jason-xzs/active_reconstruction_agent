@@ -55,14 +55,13 @@ class GraspAttempts:
                  "grasp_offset_z": z, "grasp_offset_xy": [x, y]}
                 for name, z, x, y in poses if "grasp_" + name not in failed]
 
-    def begin(self, candidate: dict) -> None:
+    def begin(self, candidate: dict, observation=None) -> None:
         if self.selected is not None or len(self.history) >= self.max_attempts:
             raise RuntimeError("No new grasp attempt is allowed")
         if candidate.get("policy_source") in ("code_as_policies_astra", "code_as_policies_reused_program", "codex_harness_control_program"):
-            import math
+            from motion.grasp_workspace import grasp_workspace, validate_grasp_offsets
             z = candidate["grasp_offset_z"]; xy = candidate["grasp_offset_xy"]
-            if len(xy) != 2 or not .045 <= z <= .105 or not all(math.isfinite(v) and abs(v) <= .025 for v in xy):
-                raise ValueError("Generated grasp outside workspace")
+            validate_grasp_offsets(xy,z,grasp_workspace(observation or {}))
         elif candidate.get("policy_source") == "direct_agent_cartesian":
             import math
             z = candidate["grasp_offset_z"]; xy = candidate["grasp_offset_xy"]

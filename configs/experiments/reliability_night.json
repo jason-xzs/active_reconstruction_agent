@@ -1,0 +1,125 @@
+{
+  "schema_version": 1,
+  "name": "Reliability-night-engineering-campaign",
+  "asset_library": "YCB Object and Model Set / Google 16k",
+  "source": "https://ycb-benchmarks.s3.amazonaws.com/index.html",
+  "license": "CC-BY-4.0",
+  "scope": "Six predeclared acquisition attempts; engineering reliability, not training or a final C2 ranking.",
+  "development_ids": [
+    "025_mug",
+    "035_power_drill",
+    "051_large_clamp"
+  ],
+  "reserved_test_ids": [
+    "003_cracker_box",
+    "005_tomato_soup_can",
+    "006_mustard_bottle",
+    "011_banana",
+    "019_pitcher_base",
+    "024_bowl",
+    "037_scissors",
+    "040_large_marker",
+    "061_foam_brick"
+  ],
+  "split_policy": "Reserve object instances before method evaluation; no test reconstruction/parameter tuning in readiness runs. Not a claim of disjoint semantic families.",
+  "scale": {
+    "longest_dimension_m": 0.16,
+    "mass_kg_assumed": 0.15,
+    "native_dimensions_retained_in_provenance": true
+  },
+  "sensor": {
+    "count": 1,
+    "modality": "rgbd",
+    "width": 640,
+    "height": 480
+  },
+  "camera_setups": [
+    "fixed_top",
+    "moving_observer"
+  ],
+  "robot_protocol": {
+    "requested_inspection_views": 4,
+    "max_physics_steps": 16000,
+    "retain_motion_keyframes": true,
+    "max_tracking_recoveries": 2,
+    "no_attachment": true,
+    "failures_remain_in_denominator": true,
+    "render_device": "cuda:2",
+    "max_keyframes": 32,
+    "pregrasp_views": {
+      "moving_observer": 3,
+      "fixed_top": 1
+    },
+    "grasp_policy": "measured_local",
+    "prepare_lift_view": true,
+    "extended_views": false,
+    "low_observer_views": false,
+    "precheck_held_visibility": true,
+    "reconstruction_schedule": "after_sweep",
+    "initial_sweep_views": 4,
+    "max_model_rounds": 10,
+    "same_evidence_edit_budget": 1
+  },
+  "tracks": {
+    "R1": "Frozen identical acquired frames and estimated calibration; RGB+shared masks and RGB-D methods reported separately",
+    "R2": "Same reachable action space and reconstruction backend; fixed feasible schedule, geometry NBV, Agent without C2, full C2",
+    "R3": "Fresh physical execution including grasp, tracking, acquisition, reconstruction and acceptance"
+  },
+  "model": {
+    "name": "gpt-5.6-sol",
+    "reasoning_effort": "high"
+  },
+  "formal_test_ready": false,
+  "remaining_to_freeze": [
+    "validated collision/physical parameters",
+    "initial pose distribution and repetitions",
+    "matched wall-time/call-budget operating points",
+    "calibrated depth noise",
+    "active-policy implementations and independent part-level CAD track"
+  ],
+  "fixture_protocol": {
+    "sensor_count": 1,
+    "width": 512,
+    "height": 512,
+    "views": 8,
+    "training_record_ids": [
+      0,
+      1,
+      2,
+      4,
+      5,
+      6
+    ],
+    "heldout_record_ids": [
+      3,
+      7
+    ],
+    "robot_reachable": false,
+    "mask_source": "measured_depth_foreground_shared_across_methods"
+  },
+  "initial_conditions": [
+    {
+      "id": "offset_yaw_positive",
+      "offset_xy_m": [
+        0.01,
+        -0.01
+      ],
+      "yaw_deg": 20.0
+    },
+    {
+      "id": "offset_yaw_negative",
+      "offset_xy_m": [
+        -0.01,
+        0.01
+      ],
+      "yaw_deg": -20.0
+    }
+  ],
+  "initial_condition_scope": "Predeclared rigid yaw/XY development conditions; no pitch/roll or category-disjoint generalization claim. Paired across methods. Simulator placement is never an Agent pose estimate.",
+  "primary_outputs": [
+    "asset_available",
+    "source_episode_status",
+    "surface_accuracy",
+    "complete_asset_accepted_separately"
+  ]
+}

@@ -47,6 +47,7 @@ def main():
     parser.add_argument('--max-rounds',type=int,default=6)
     parser.add_argument('--views',type=int,default=8)
     parser.add_argument('--calibrated-inputs',action='store_true',help='Explicit frozen calibrated-image fixture; no robot-observation stream or CAD is supplied')
+    parser.add_argument('--estimated-inputs',action='store_true',help='Shared RGB with observation-estimated relative poses and scale; no known extrinsics')
     parser.add_argument('--part-audit',action='store_true',help='Use an independent observed-feature inventory and mandatory per-feature gray review; one additional budgeted API request')
     parser.add_argument('--resume-measurements',action='store_true',help='Continue completed read-only measurements from this failed output, without repeating their API call')
     parser.add_argument('--recover-rendered',action='store_true',help='Replay a saved initial construction after an adapter failure, then verify; no new generator call')
@@ -55,6 +56,8 @@ def main():
     parser.add_argument('--seed-code',type=Path,help='Previous agent-generated checkpoint to repair using new RGB evidence')
     parser.add_argument('--wait-source',action='store_true',help='Wait for the named capture job to finish before loading its observations')
     args=parser.parse_args()
+    if args.estimated_inputs and args.calibrated_inputs:parser.error('Choose estimated or known poses, never both')
+    if args.estimated_inputs:args.calibrated_inputs=True  # Shared frozen-input loader; provenance checked below.
     source=args.source.resolve();output=args.output_dir.resolve()
     if args.wait_source:
         print('[capture] waiting for the source robot job to complete',flush=True)
@@ -79,24 +82,29 @@ def main():
         from runtime.interrupted_model import measurement_only_memory
         resume_memory=measurement_only_memory(output,source/'inputs/cameras.json')
     elif replay_code is None and (output/'metadata.json').exists():raise ValueError('Output already contains a run; use explicit recovery')
-    key=astra_key()
-    config=AgentConfig.from_env('reconstruction')
+    from harness.authentication import authentication_mode,harness_config
+    auth_mode=authentication_mode()
+    key=astra_key() if auth_mode=='api-key' else ''
+    config=harness_config(auth_mode,'reconstruction')
     output.mkdir(parents=True,exist_ok=True)
     meta={'framework':'VIGA','upstream_commit':PINNED_COMMIT,'source':str(source),
           'model':config.model,'reasoning_effort':config.reasoning_effort,'episode_status':'running',
-          'robot_reexecuted':False,'reconstruction':'generated_blender_code','api_used':True}
+          'robot_reexecuted':False,'reconstruction':'generated_blender_code','api_used':auth_mode=='api-key',
+          'authentication':auth_mode,'local_account_transport':auth_mode=='chatgpt'}
     try:
         if args.calibrated_inputs:
             import shutil
             if args.input_mode!='segmented' or args.seed_code:raise ValueError('Calibrated fixture bootstrap has no prior model or wrist-only protocol')
             calibration=json.loads((source/'inputs/cameras.json').read_text())
             protocol=calibration.get('input_protocol',{})
-            if not isinstance(protocol,dict) or protocol.get('GT_mesh_input') is not False or protocol.get('static_fixture_calibration') is not True:
+            pose_contract=(protocol.get('estimated_relative_poses') is True and protocol.get('known_camera_extrinsics_supplied') is False
+                           if args.estimated_inputs else protocol.get('static_fixture_calibration') is True)
+            if not isinstance(protocol,dict) or protocol.get('GT_mesh_input') is not False or not pose_contract:
                 raise ValueError('Calibrated inputs require an explicit static fixture / no-CAD contract')
             if resume_memory is None and replay_code is None:shutil.copytree(source/'inputs',output/'inputs')
             meta['heldout_view_ids']=[v['id'] for v in calibration['views'][args.views:]]
             calibration['views']=calibration['views'][:args.views]
-            meta['acquisition']='Calibrated static-image reconstruction diagnostic, not robot acquisition'
+            meta['acquisition']='Unknown-extrinsic shared-photo diagnostic with estimated poses' if args.estimated_inputs else 'Calibrated static-image reconstruction diagnostic, not robot acquisition'
         elif args.input_mode in ('raw_wrist','processed_wrist'):
             if args.seed_code:raise ValueError('Raw-wrist ablation cannot reuse a model generated from other cameras')
             from sensing.raw_wrist_observations import prepare_raw_wrist_views,prepare_processed_wrist_views

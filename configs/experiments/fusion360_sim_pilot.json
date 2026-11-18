@@ -1,0 +1,79 @@
+{
+  "schema_version": 1,
+  "name": "PAMI-Fusion360-Assembly-Pilot",
+  "asset_library": "Fusion 360 Gallery Assembly / shard 04",
+  "source": "https://github.com/AutodeskAILab/Fusion360GalleryDataset/blob/master/docs/assembly.md",
+  "license": "Fusion 360 Gallery non-commercial research license",
+  "scope": "Derived assembly body-instance development protocol; not official leaderboard",
+  "development_ids": [
+    "53060_06387317",
+    "53090_bd0b6e65",
+    "53100_39d5d219"
+  ],
+  "reserved_test_ids": [],
+  "split_policy": "Three official-train designs selected by source metadata before reconstruction. No held-out assembly test set frozen yet.",
+  "scale": {
+    "longest_dimension_m": 0.16,
+    "mass_kg_assumed": 0.15,
+    "native_dimensions_retained_in_provenance": true
+  },
+  "sensor": {
+    "count": 1,
+    "modality": "rgbd",
+    "width": 640,
+    "height": 480
+  },
+  "camera_setups": [
+    "fixed_top",
+    "moving_observer"
+  ],
+  "robot_protocol": {
+    "requested_inspection_views": 4,
+    "max_physics_steps": 16000,
+    "retain_motion_keyframes": true,
+    "max_tracking_recoveries": 2,
+    "no_attachment": true,
+    "failures_remain_in_denominator": true
+  },
+  "tracks": {
+    "R1": "Frozen identical acquired frames and estimated calibration; RGB+shared masks and RGB-D methods reported separately",
+    "R2": "Same reachable action space and reconstruction backend; fixed feasible schedule, geometry NBV, Agent without C2, full C2",
+    "R3": "Fresh physical execution including grasp, tracking, acquisition, reconstruction and acceptance"
+  },
+  "model": {
+    "name": "gpt-5.6-sol",
+    "reasoning_effort": "high"
+  },
+  "formal_test_ready": false,
+  "remaining_to_freeze": [
+    "validated collision/physical parameters",
+    "initial pose distribution and repetitions",
+    "matched wall-time/call-budget operating points",
+    "calibrated depth noise",
+    "active-policy implementations and independent part-level CAD track",
+    "independent assembly test families and editable-part correspondence protocol"
+  ],
+  "fixture_protocol": {
+    "sensor_count": 1,
+    "width": 512,
+    "height": 512,
+    "views": 8,
+    "training_record_ids": [
+      0,
+      1,
+      2,
+      4,
+      5,
+      6
+    ],
+    "heldout_record_ids": [
+      3,
+      7
+    ],
+    "robot_reachable": false,
+    "mask_source": "measured_depth_foreground_shared_across_methods"
+  },
+  "asset_root": "data/benchmarks/fusion360_pilot/isaac",
+  "body_instance_GT": true,
+  "semantic_part_names_verified": false
+}

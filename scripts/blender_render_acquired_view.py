@@ -12,6 +12,19 @@ def main():
     p.add_argument('--portable-obj',type=Path,help='Offline export check: replace scene meshes with the exported OBJ in the same object frame')
     a=p.parse_args(sys.argv[sys.argv.index('--')+1:]);view=json.loads(a.camera.read_text())
     bpy.ops.wm.open_mainfile(filepath=str(a.scene))
+    # PLY-backed checkpoints store measured appearance in a vertex attribute,
+    # without a lighting material. Render that stored color directly; do not
+    # transfer source pixels, recolor vertices, or save the opened checkpoint.
+    for obj in (o for o in bpy.context.scene.objects if o.type=='MESH'):
+        attr=obj.data.color_attributes.active_color
+        if attr is not None and not obj.data.materials:
+            material=bpy.data.materials.new('Stored measured vertex colors');material.use_nodes=True
+            nodes=material.node_tree.nodes;nodes.clear()
+            color=nodes.new('ShaderNodeVertexColor');color.layer_name=attr.name
+            emission=nodes.new('ShaderNodeEmission');output=nodes.new('ShaderNodeOutputMaterial')
+            material.node_tree.links.new(color.outputs['Color'],emission.inputs['Color'])
+            material.node_tree.links.new(emission.outputs[0],output.inputs['Surface'])
+            obj.data.materials.append(material)
     if a.portable_obj:
         for obj in list(bpy.data.objects):
             if obj.type=='MESH':bpy.data.objects.remove(obj,do_unlink=True)
@@ -27,7 +40,11 @@ def main():
                 output=next(n for n in nodes if n.type=='OUTPUT_MATERIAL' and n.is_active_output)
                 links.new(emission.outputs[0],output.inputs['Surface'])
     scene=bpy.context.scene;camera=scene.camera
-    if camera is None:raise ValueError('Retained scene has no review camera')
+    if camera is None:
+        # Unknown-extrinsic exports intentionally contain meshes only. A saved
+        # camera is unnecessary: the explicit observation defines this render.
+        camera=bpy.data.objects.new('Read-only observation camera',bpy.data.cameras.new('Read-only observation camera'))
+        scene.collection.objects.link(camera);scene.camera=camera
     width,height=view['width'],view['height'];fx,fy,cx,cy=view['intrinsics']
     scene.render.engine='BLENDER_EEVEE_NEXT';scene.eevee.taa_render_samples=32
     scene.render.resolution_x=width;scene.render.resolution_y=height;scene.render.resolution_percentage=100

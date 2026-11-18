@@ -1,0 +1,46 @@
+{
+  "version": "2026-11-17-account-login",
+  "authority": "Explicit user requirement; implementation and legacy documentation do not override it",
+  "controller": "Codex CLI with current saved ChatGPT account authentication; API-key mode is historical and opt-in, never an automatic fallback",
+  "grasp_cameras": [
+    "top",
+    "wrist_left"
+  ],
+  "reconstruction_cameras": [
+    "top",
+    "wrist_right"
+  ],
+  "depth_allowed": true,
+  "precalibrated_camera_extrinsics_allowed": false,
+  "precalibrated_hand_eye_allowed": false,
+  "factory_camera_intrinsics": "May decode sensor depth; no user hand-eye/extrinsic calibration required",
+  "pose_estimates": "May be inferred from task observations; retain evidence, confidence and failure status",
+  "preprocessing": "Masks and image preprocessing must not silently use known camera extrinsics; legacy prepared inputs must be labeled as conditional diagnostics",
+  "object_ground_truth_online": false,
+  "grasp_policy": "Model selects each robot pose/gripper action from images, proprioception and feedback; no hidden target-localization grasp macro",
+  "grasp_acceptance": "Model visual judgment plus execution feedback; reconstruction registration is a separate question",
+  "grasp_success_rate_in_paper": false,
+  "surface_target": "Observed exterior and usable editable asset; hidden structure may be inferred and labeled",
+  "appearance_target": "Match acquired illumination; no true hair-fibre geometry requirement",
+  "C2_benefit_validation": "Visible-part correctness and edit locality are testable; edit-conditioned analytic view-value gains are outside current scope",
+  "cross_task_memory_benefit": "not_required_by_user; do not claim a measured accuracy gain",
+  "cross_task_memory_requirement": "Prior experience must actually be retrieved into subsequent task decisions, with saved input evidence",
+  "local_codex_request_token_quotas": "removed_by_user; retain usage accounting and provider errors",
+  "quality_threshold_authority": "2 mm and 80% bidirectional coverage are developer diagnostic settings, not user-approved overall asset acceptance",
+  "real_robot": "deferred",
+  "human_review_format": [
+    "mp4",
+    "png",
+    "jpg"
+  ],
+  "legacy_calibrated_runs": "Historical diagnostics only; not results for the current method",
+  "paper_main_method": "Implemented active reconstruction and meaningful part editing; C2 analytic objective removed from main method by user clarification",
+  "part_primary_target": "Meaningful visible, named, independently editable components following the editing motivation of Procedura; not exact hidden manufacturing CAD decomposition",
+  "part_primary_evaluation": "Freeze source-image semantic inventory, evidence and allowed ambiguity before output review; assess completeness, boundary/identity coherence, correct-target edits and preservation of unrelated regions",
+  "CAD_part_matching_role": "auxiliary_geometry_and_correspondence_diagnostic_only",
+  "authentication_authority": "User explicitly switched after API credit exhaustion; preserve existing project memories and prior evidence",
+  "contribution_1": "Unified unknown-extrinsic embodied coding loop: image-driven grasping, acquisition, reconstruction, review and repair; evaluate quality and cost rather than grasp success-rate ranking",
+  "C1_required_evidence": "Across objects compare limited initial observations with the completed acquisition/reconstruction loop: coverage, geometry, appearance and cost; retain incomplete runs",
+  "equal_budget_view_selection_role": "Secondary selector comparison; required only for a claim of smarter view selection than uniform sampling, not a pass condition for the current unified-framework C1",
+  "contribution_2": "Meaningful visible semantic components with source-supported identity and independent local edits; analytic edit-conditioned next-view formula is not the current C2"
+}

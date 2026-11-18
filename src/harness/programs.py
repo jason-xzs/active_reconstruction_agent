@@ -1,6 +1,7 @@
 """Run Codex-authored control programs through the existing primitive checks."""
 import math
 import sys
+from copy import deepcopy
 from policy.code_policy import CodePolicyAgent, SAFE_BUILTINS, validate_policy
 
 
@@ -15,9 +16,14 @@ def control_action(code, observation):
         if target_id not in targets:raise ValueError('Select an acquired detail pixel first')
         primitives.pending.append(detail_action(targets[target_id],observation,azimuth_deg,elevation_deg,distance_m,reason))
     namespace={**SAFE_BUILTINS,'__builtins__':SAFE_BUILTINS,'math':math,
-        'get_observation':lambda:observation,'grasp_object':primitives.grasp_object,
+        'get_observation':lambda:deepcopy(observation),'grasp_object':primitives.grasp_object,
         'observe_object':primitives.observe_object,'reorient_and_observe':primitives.reorient_and_observe,
         'observe_detail':observe_detail}
+    if observation.get('phase')=='rgb_control':
+        from harness.rgb_control import control_namespace, observation_packet
+        namespace={**SAFE_BUILTINS,'__builtins__':SAFE_BUILTINS,'math':math,
+                   'get_observation':lambda:observation_packet(observation),
+                   **control_namespace(observation,primitives.pending)}
     steps=0
     def trace(frame,event,arg):
         nonlocal steps

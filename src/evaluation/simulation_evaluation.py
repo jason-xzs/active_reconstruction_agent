@@ -29,5 +29,21 @@ class SimulationEvaluation:
 
     def record(self,step):
         if getattr(self,'last_recorded_step',None)==step:return
-        with (self.directory/'object_trajectory.jsonl').open('a') as f:f.write(json.dumps({'step':step,'T_world_object':self.pose().tolist()})+'\n')
+        row={'step':step,'T_world_object':self.pose().tolist()}
+        velocity=getattr(self.body.data,'root_vel_w',None)
+        if velocity is not None:row['root_velocity_world']=velocity[0].detach().cpu().tolist()
+        with (self.directory/'object_trajectory.jsonl').open('a') as f:f.write(json.dumps(row)+'\n')
         self.last_recorded_step=step
+
+    def capture_camera(self,view_id,step,name,camera,capture_key=None):
+        """Evaluation-only gauge for a frozen unknown-extrinsic prediction."""
+        self.record(step)
+        camera_pose=transform(camera.data.pos_w[0].detach().cpu().numpy(),camera.data.quat_w_ros[0].detach().cpu().numpy())
+        record=dict(view_id=view_id,step=step,camera=name,capture_key=capture_key,
+            T_object_camera=(np.linalg.inv(self.pose())@camera_pose).tolist(),
+            scope='Evaluator only; never returned to online control, masks or reconstruction')
+        with (self.directory/'capture_gauges.jsonl').open('a') as stream:stream.write(json.dumps(record)+'\n')
+        reference=self.directory/'canonical_reference.ply'
+        if not reference.exists():
+            from evaluation.visualization import load_reference
+            load_reference(self.name,self.scale,self.reference_mesh).export(reference)

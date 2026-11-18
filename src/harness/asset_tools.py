@@ -17,6 +17,7 @@ def texture_edit_feedback(asset):
             'self_visibility_rejected':support.get('self_visibility_rejected'),
             'robot_visibility_rejected':support.get('robot_visibility_rejected')})
     return {'selection':report.get('selection'),'geometry_unchanged':report.get('geometry_unchanged'),
+            'measured_mask_support':report.get('texture_report',{}).get('measured_mask_support'),
             'patches':patches,'scope':'Execution support counts, not quality acceptance. A supported edit can affect only a small fraction of the requested region; inspect its visible result.'}
 
 EDIT_INTERFACE={
@@ -31,7 +32,7 @@ EDIT_INTERFACE={
     },
     'source_patches':{'format':[{'observation_index':'integer from inspect_view, NOT view_id',
                                 'roi_xyxy_1000':'[left,top,right,bottom] in full-image normalized coordinates'}],
-                      'limits':'1..4 rectangles, supported measured depth, visibility and original foreground only. Allowed with coherent or native_photo_patch; seam_leveling=False. Choose regions from inspect_view yourself; no evaluator crops or GT.'},
+                      'limits':'1..4 rectangles, measured depth and visibility required. Foreground omissions may be restored only when connected to original foreground and supported by measured depth plus the first generated surface. Allowed with coherent or native_photo_patch; seam_leveling=False. Choose regions from inspect_view yourself; no evaluator crops or GT.'},
     'seam_leveling':'Allowed only with coherent, global_coherent or depth_coherent, and without source_patches. projected_resolution requires seam_leveling=False.',
     'constraints':'Use current scene object names. No reference geometry or new image generation. Inspect after any edit; a successful export does not certify appearance.',
 }

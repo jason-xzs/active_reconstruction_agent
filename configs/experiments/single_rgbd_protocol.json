@@ -1,0 +1,49 @@
+{
+  "status": "development_trials_executed_full_asset_not_accepted",
+  "camera_count": 1,
+  "sensor_modality": "rgbd",
+  "conditions": {
+    "fixed_top": {
+      "camera": "top",
+      "left_actions": [
+        "grasp",
+        "translate",
+        "reorient"
+      ],
+      "right_actions": []
+    },
+    "moving_observer": {
+      "camera": "wrist_right",
+      "left_actions": [
+        "grasp",
+        "translate",
+        "reorient"
+      ],
+      "right_actions": [
+        "camera_translate",
+        "camera_reorient"
+      ]
+    }
+  },
+  "isolation_required_at": [
+    "initialization",
+    "segmentation",
+    "tracking",
+    "agent_images",
+    "modeling",
+    "feedback"
+  ],
+  "nonselected_camera_data_allowed": false,
+  "shared_controls": [
+    "same sensor specification",
+    "object and initial conditions",
+    "backbone",
+    "backend",
+    "capture/time/token caps",
+    "frozen quality/failure rules"
+  ],
+  "existing_top_rgbd_is_strict_single_camera": false,
+  "existing_capture_camera_flag_isolation": false,
+  "executed_evidence": "experiments/single_rgbd/report.json",
+  "executed_scope": "Fresh strict single-camera A/B local physical pilots plus one paid moving-observer episode and frozen continuation. A acquisition completed; B physical/model tasks failed. No statistically sufficient Agent A/B benchmark."
+}

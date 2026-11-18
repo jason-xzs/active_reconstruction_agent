@@ -15,7 +15,7 @@ __pycache__/
 credentials/
 secrets/
 outputs/
-experiments/
+/experiments/
 logs/
 data/
 assets/
@@ -34,3 +34,26 @@ build/
 *.bag
 *.zip
 *.tar.gz
+
+# Research data and local hardware/account configuration.
+/archive/
+/web/
+/author-kit-CVPR2027-v1-latex/
+/TriPer.pdf
+/FIGURE_BRIEF_README.md
+/apikey.txt
+/configs/runtime.env
+/configs/real_dual_arm.json
+/configs/calibration/
+*.key
+*.blend1
+*.blend2
+
+# Tests remain in the research workspace.
+/tests/
+/pytest.ini
+/requirements-test.txt
+
+# Embedded upstream demo outputs and local packaging scratch space.
+/vendor/LightGlue/demo.ipynb
+/maintenance/source_checkouts/
