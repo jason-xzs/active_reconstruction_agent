@@ -9,6 +9,12 @@ def main():
     a=p.parse_args(sys.argv[sys.argv.index('--')+1:]);a.output.mkdir(parents=True,exist_ok=True)
     if (a.output/'scene.blend').exists():raise ValueError('Preserve previous export')
     bpy.ops.wm.open_mainfile(filepath=str(a.source.resolve()))
+    converted=[dict(name=o.name,type=o.type) for o in bpy.context.scene.objects if o.type in ('CURVE','SURFACE','FONT','META')]
+    if converted:
+        bpy.ops.object.select_all(action='DESELECT')
+        for item in converted:bpy.data.objects[item['name']].select_set(True)
+        bpy.context.view_layer.objects.active=bpy.data.objects[converted[0]['name']]
+        bpy.ops.object.convert(target='MESH')
     objects=sorted([o for o in bpy.context.scene.objects if o.type=='MESH'],key=lambda o:o.name)
     deps=bpy.context.evaluated_depsgraph_get();lines=[];offset=0;parts=[]
     for i,o in enumerate(objects):
@@ -24,7 +30,8 @@ def main():
         finally:e.to_mesh_clear()
     (a.output/'mesh.obj').write_text('\n'.join(lines)+'\n')
     bpy.context.preferences.filepaths.save_version=0;bpy.ops.wm.save_as_mainfile(filepath=str((a.output/'scene.blend').resolve()))
-    (a.output/'partition.json').write_text(json.dumps(dict(parts=parts,source=str(a.source.resolve()),source_sha256=hashlib.sha256(a.source.read_bytes()).hexdigest(),GT_read=False,grouping_changed=False),indent=2))
+    (a.output/'partition.json').write_text(json.dumps(dict(parts=parts,source=str(a.source.resolve()),source_sha256=hashlib.sha256(a.source.read_bytes()).hexdigest(),GT_read=False,grouping_changed=False,
+        compiled_native_surface_objects=converted,scope='One evaluated mesh group per original authored renderable object; original scene/program unchanged.'),indent=2))
 
 
 if __name__=='__main__':main()

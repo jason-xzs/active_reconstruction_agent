@@ -50,6 +50,8 @@ def main():
     parser.add_argument('--estimated-inputs',action='store_true',help='Shared RGB with observation-estimated relative poses and scale; no known extrinsics')
     parser.add_argument('--part-audit',action='store_true',help='Use an independent observed-feature inventory and mandatory per-feature gray review; one additional budgeted API request')
     parser.add_argument('--resume-measurements',action='store_true',help='Continue completed read-only measurements from this failed output, without repeating their API call')
+    parser.add_argument('--resume-checkpoint',action='store_true',help='Resume a saved checkpoint whose next decision failed only on extra JSON fields; retain original total round limit')
+    parser.add_argument('--resume-transport',action='store_true',help='Continue verified checkpoints after a connection failure before the next generator decision; preserve total rounds')
     parser.add_argument('--recover-rendered',action='store_true',help='Replay a saved initial construction after an adapter failure, then verify; no new generator call')
     parser.add_argument('--input-mode',choices=('segmented','raw_wrist','processed_wrist'),default='segmented')
     parser.add_argument('--prompt-reference-run',type=Path,help='Use the same base VIGA prompts as a paired frozen-input run')
@@ -72,7 +74,12 @@ def main():
     if (source/'status.json').exists() and json.loads((source/'status.json').read_text()).get('state') in ('running','queued','waiting_key','waiting_retry'):
         raise ValueError('Freeze the source capture before an independent reconstruction comparison')
     if not args.calibrated_inputs and not (source/'observations.jsonl').exists():raise ValueError('Source has no saved observations')
-    resume_memory=None;replay_code=None
+    resume_memory=None;replay_code=None;resume_session=None;checkpoint_calibration=None;checkpoint_decision=None;rounds=args.max_rounds
+    if args.resume_checkpoint or args.resume_transport:
+        if args.resume_checkpoint and args.resume_transport:raise ValueError('Choose one recorded recovery cause')
+        if not args.calibrated_inputs or args.resume_measurements or args.recover_rendered or args.seed_code or args.part_audit:raise ValueError('Checkpoint continuation requires an otherwise unchanged frozen fixture')
+        from runtime.viga_checkpoint_resume import load_checkpoint
+        checkpoint_calibration,resume_memory,resume_session,checkpoint_decision,rounds=load_checkpoint(output,source,args.max_rounds,transport_failure=args.resume_transport)
     if args.recover_rendered:
         if not args.calibrated_inputs or args.resume_measurements or args.seed_code:raise ValueError('Rendered recovery requires a frozen fixture initial construction')
         from runtime.interrupted_model import rendered_initial_code
@@ -81,7 +88,7 @@ def main():
         if not args.calibrated_inputs:raise ValueError('Measurement continuation currently requires frozen calibrated inputs')
         from runtime.interrupted_model import measurement_only_memory
         resume_memory=measurement_only_memory(output,source/'inputs/cameras.json')
-    elif replay_code is None and (output/'metadata.json').exists():raise ValueError('Output already contains a run; use explicit recovery')
+    elif not (args.resume_checkpoint or args.resume_transport) and replay_code is None and (output/'metadata.json').exists():raise ValueError('Output already contains a run; use explicit recovery')
     from harness.authentication import authentication_mode,harness_config
     auth_mode=authentication_mode()
     key=astra_key() if auth_mode=='api-key' else ''
@@ -91,6 +98,8 @@ def main():
           'model':config.model,'reasoning_effort':config.reasoning_effort,'episode_status':'running',
           'robot_reexecuted':False,'reconstruction':'generated_blender_code','api_used':auth_mode=='api-key',
           'authentication':auth_mode,'local_account_transport':auth_mode=='chatgpt'}
+    from runtime.baseline_adaptation import adaptation_manifest
+    meta['local_adaptation']=adaptation_manifest('viga',ROOT)
     try:
         if args.calibrated_inputs:
             import shutil
@@ -104,6 +113,9 @@ def main():
             if resume_memory is None and replay_code is None:shutil.copytree(source/'inputs',output/'inputs')
             meta['heldout_view_ids']=[v['id'] for v in calibration['views'][args.views:]]
             calibration['views']=calibration['views'][:args.views]
+            if checkpoint_calibration is not None:
+                if checkpoint_calibration['views']!=calibration['views']:raise ValueError('Continuation changed selected views')
+                calibration=checkpoint_calibration
             meta['acquisition']='Unknown-extrinsic shared-photo diagnostic with estimated poses' if args.estimated_inputs else 'Calibrated static-image reconstruction diagnostic, not robot acquisition'
         elif args.input_mode in ('raw_wrist','processed_wrist'):
             if args.seed_code:raise ValueError('Raw-wrist ablation cannot reuse a model generated from other cameras')
@@ -129,11 +141,16 @@ def main():
                 for path in sorted((output/'inputs').iterdir()) if path.is_file()},
             gt_mesh_read_for_generation=False)
         (output/'metadata.json').write_text(json.dumps(meta,indent=2))
+        transport=None
+        if checkpoint_decision is not None or args.resume_transport:
+            from policy.account_tool_transport import CodexToolTransport
+            transport=CodexToolTransport(output,reasoning_effort=config.reasoning_effort,replay_decision=checkpoint_decision,resume_calls=args.resume_transport)
+            meta.update(checkpoint_continuation=True,original_max_rounds=args.max_rounds,remaining_rounds=rounds)
         result=asyncio.run(run_viga(output,calibration,key=key,
                          model=config.model,reasoning_effort=config.reasoning_effort,
                          endpoint=os.environ.get('GPT6_ASTRA_BASE_URL','https://ai2robcowork.site/openai/v1'),
-                         rounds=args.max_rounds,seed_code=args.seed_code.read_text() if args.seed_code else None,
-                         resume_memory=resume_memory,replay_code=replay_code,
+                         rounds=rounds,seed_code=args.seed_code.read_text() if args.seed_code else None,
+                         resume_memory=resume_memory,replay_code=replay_code,resume_session=resume_session,transport=transport,
                          online_context={'mode':'frozen_part_audit','round':0,'robot_reexecuted':False} if args.part_audit else None))
         make_comparison(output,calibration,result['latest_images'])
         # Ground-truth frame is available only after all generation has ended.

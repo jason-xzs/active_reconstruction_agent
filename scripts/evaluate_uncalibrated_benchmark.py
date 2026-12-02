@@ -61,14 +61,17 @@ def evaluate(case,method,n):
     metadata=out/'metadata.json'
     if method not in ('raw_tsdf','estimated_tsdf') and not metadata.exists():
         return dict(method=method,status='awaiting_terminal_metadata')
-    if metadata.exists() and json.loads(metadata.read_text()).get('episode_status') not in ('completed','failed','stopped','interrupted'):
+    if metadata.exists() and json.loads(metadata.read_text()).get('episode_status') not in ('completed','failed','stopped','interrupted','incomplete'):
         return dict(method=method,status='generation_still_running')
+    meta=json.loads(metadata.read_text()) if metadata.exists() else {}
+    program_frame=method=='codex' and meta.get('construction_mode')=='program'
     selection=json.loads((case/'source_selection.json').read_text());source=Path(selection['source'])
     rows=[json.loads(s) for s in (source/'observations.jsonl').read_text().splitlines()]
     r=rows[selection['selected_record_indices'][0]]
     known= np.linalg.inv(transform(r['object_pos_xyz'],r['object_quat_wxyz']))@transform(r['camera_pos_xyz'],r['camera_quat_wxyz'])
     pose_report=case/('raw_tsdf' if method=='raw_tsdf' else 'estimated_tsdf')/'report.json'
-    hashes={str(p):hashlib.sha256(p.read_bytes()).hexdigest() for p in (mesh_path,source/'gt_mesh.ply',pose_report)}
+    hashes={str(p):hashlib.sha256(p.read_bytes()).hexdigest() for p in
+        ((mesh_path,source/'gt_mesh.ply',metadata) if program_frame else (mesh_path,source/'gt_mesh.ply',pose_report))}
     cache=case/'offline_evaluation'/(method+'.json')
     evaluator_hash=hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
     metric_hash=hashlib.sha256(Path(metrics.__code__.co_filename).read_bytes()).hexdigest()
@@ -77,8 +80,10 @@ def evaluate(case,method,n):
         if (previous.get('input_sha256')==hashes and previous.get('evaluator_sha256')==evaluator_hash
                 and previous.get('metric_implementation_sha256')==metric_hash
                 and previous['raw_first_camera_gauge']['sample_count_per_mesh']==n):return previous
-    first=np.array(json.loads(pose_report.read_text())['T_reference_camera'][0])
-    gauge=known@np.linalg.inv(first)
+    if program_frame:gauge=np.eye(4)
+    else:
+        first=np.array(json.loads(pose_report.read_text())['T_reference_camera'][0])
+        gauge=known@np.linalg.inv(first)
     pred=trimesh.load(mesh_path,force='mesh',process=False);pred.apply_transform(gauge)
     gt=trimesh.load(source/'gt_mesh.ply',force='mesh',process=False)
     raw=metrics(pred,gt,n=n,closest_backend='open3d');alignment,stages=rigid_alignment(pred,gt)
@@ -95,6 +100,7 @@ def evaluate(case,method,n):
         scale_fit=False,reference_used_only_after_prediction_frozen=True,
         input_sha256=hashes,evaluator_sha256=evaluator_hash,metric_implementation_sha256=metric_hash,
         full_asset_accepted=None,scope='Fixed-record shape diagnostic; not active-policy, appearance, or whole-asset acceptance')
+    result['raw_gauge_scope']='Agent-chosen program coordinates, not a first-camera gauge' if program_frame else 'Observation-estimated first-camera gauge'
     directory=case/'offline_evaluation';directory.mkdir(exist_ok=True)
     (directory/(method+'.json')).write_text(json.dumps(result,indent=2))
     pred.export(directory/(method+'_aligned.ply'))

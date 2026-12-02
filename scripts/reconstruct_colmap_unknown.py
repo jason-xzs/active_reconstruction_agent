@@ -42,7 +42,7 @@ def main():
         meta['sparse_models']=[dict(model=int(k),registered_views=v.num_reg_images(),points=v.num_points3D()) for k,v in models.items()]
         if not models:raise ValueError('COLMAP did not recover a connected camera model from these masked photos')
         model=max(models.values(),key=lambda v:(v.num_reg_images(),v.num_points3D()))
-        registered=[im for im in model.images.values() if im.has_pose()]
+        registered=[im for im in model.images.values() if im.has_pose]
         stage='metric_scale';ratios=[];per_view=[]
         for im in registered:
             index,r=mapping[im.name];depth=np.load(r['depth_npy']);mask=np.load(r['mask_npy']).astype(bool);local=[]

@@ -4,7 +4,7 @@ import json
 
 ALLOWED={'id','rgb','depth_npy','mask_npy','mask_source','intrinsics','intrinsics_source','source_camera','camera_purpose'}
 
-VERIFIED_MASK_SOURCES=frozenset(('single_frame_camera_depth_plane','agent_RGB_prompts_SAM2','agent_RGB_polygon_exclusion'))
+VERIFIED_MASK_SOURCES=frozenset(('single_frame_camera_depth_plane','agent_RGB_prompts_SAM2','agent_RGB_polygon_exclusion','agent_RGB_camera_Z_interval','agent_RGB_depth_plane'))
 
 
 def verified_mask_source(value):

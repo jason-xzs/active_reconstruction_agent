@@ -22,6 +22,7 @@ def run(command,log):
 def main():
     p=argparse.ArgumentParser();p.add_argument('--source',type=Path,required=True);p.add_argument('--kind',choices=['viga','procedura'],required=True)
     p.add_argument('--inputs',type=Path,required=True);p.add_argument('--output',type=Path,required=True)
+    p.add_argument('--no-photo-packet',action='store_true',help='Independent turntable review needs native groups and edit audit only, without estimated-pose photo overlays')
     a=p.parse_args();a.output.mkdir(parents=True,exist_ok=False);out=a.output
     blender=WORKSPACE/'omnisugar/software/blender-4.5.3-linux-x64/blender'
     if a.kind=='viga':
@@ -48,6 +49,9 @@ def main():
         (out/'mesh.obj').write_text('\n'.join(lines)+'\n')
         (out/'partition.json').write_text(json.dumps(dict(parts=parts,source=str(source.resolve()),source_sha256=hashlib.sha256(source.read_bytes()).hexdigest(),GT_read=False,grouping_changed=False,units_conversion=.001,scope='Original positioned modules; overlapping internal surfaces retained, not a new reconstruction score'),indent=2))
         run([blender,'-b','-t','2','--python-exit-code','3','--python',ROOT/'scripts/blender_partition_checkpoint.py','--','--directory',out],out/'export.log')
+    if a.no_photo_packet:
+        run([blender,'-b','-t','2','--python-exit-code','3','--python',ROOT/'scripts/blender_audit_part_edits.py','--','--source',out/'scene.blend','--output',out/'edit_audit.json'],out/'edits.log')
+        print(json.dumps(dict(groups=len(obj_parts(out/'mesh.obj')),model_calls=0,review_layout='independent_turntables')));return
     # Choose the three most visible input views per authored group. No camera GT,
     # shape GT, source-photo annotations or generated segmentation are consulted.
     sys.path.insert(0,str(WORKSPACE/'omnisugar/software/open3d-baseline-py311'));import open3d as o3d
@@ -56,6 +60,9 @@ def main():
     scene=o3d.t.geometry.RaycastingScene();scene.add_triangles(o3d.t.geometry.TriangleMesh.from_legacy(o3d.geometry.TriangleMesh(o3d.utility.Vector3dVector(mesh.vertices),o3d.utility.Vector3iVector(mesh.faces))))
     views=json.loads((a.inputs/'cameras.json').read_text())['views']
     for v in views:
+        # Rejected poses cannot supply photo-aligned review. They must not
+        # crowd accepted cameras out of the three selected views.
+        if v.get('pose_overlap_accepted') is False:continue
         pose=np.eye(4);pose[:3,:3]=v['camera_rotation_ros_to_object'];pose[:3,3]=v['camera_position_object'];fx,fy,cx,cy=v['intrinsics']
         intr=np.array([[fx,0,cx],[0,fy,cy],[0,0,1]])
         hit=scene.cast_rays(o3d.t.geometry.RaycastingScene.create_rays_pinhole(intr,np.linalg.inv(pose),v['width'],v['height']))

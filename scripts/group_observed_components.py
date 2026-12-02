@@ -85,6 +85,9 @@ def propose(inputs,views,out,records=None,crop_foreground=False,depth_normals=Fa
     if repair_packet:
         packet=json.loads((repair_packet/'manifest.json').read_text())
         for part in packet['parts']:
+            if not part.get('review_image'):
+                content.append({'type':'input_text','text':part['name']+': '+part.get('description','No accepted view exposes this group.')})
+                continue
             path=repair_packet/part['review_image']
             repair_sources.append(dict(path=str(path.resolve()),sha256=hashlib.sha256(path.read_bytes()).hexdigest()))
             content.extend([{'type':'input_text','text':'Unverified previous prediction: '+part['name']},
@@ -394,10 +397,22 @@ def main():
                 rgb[~mask]=(rgb[~mask]*.15).astype(np.uint8)
                 Image.fromarray(rgb).save(mask_dir/f'part_{part_index:02d}_view_{view_id:02d}.png')
     mesh=trimesh.load(args.mesh,force='mesh',process=False)
-    depths={v['id']:np.load(by_id[v['id']]['depth_npy']) for v in selected}
-    for v in selected:
+    # A missing part mask is not a missing observation. Inspect visibility in
+    # every acquired view, including views for which no component was marked.
+    # Such views provide visibility evidence only; they cannot vote for a part.
+    coverage_views=selected+[v for v in all_views if v['id'] not in {s['id'] for s in selected}]
+    by_id.update(match_records(coverage_views,records))
+    depths={v['id']:np.load(by_id[v['id']]['depth_npy']) for v in coverage_views}
+    for v in coverage_views:
         if depths[v['id']].shape!=(v['height'],v['width']):raise ValueError('Native RGB/depth dimensions differ')
-    labels,report=assign_faces(mesh,selected,masks,depths)
+    labels,report=assign_faces(mesh,coverage_views,masks,depths)
+    report.update(component_seed_view_ids=[v['id'] for v in selected],
+        coverage_view_ids=[v['id'] for v in coverage_views],
+        diagnostic_note='Visibility is checked in ALL acquired views with accepted poses. Views without component masks can identify observed but unlabeled surfaces, but cannot assign a component identity. These counts do not certify semantic correctness or prove missing geometry.')
+    (out/'coverage_input_manifest.json').write_text(json.dumps(dict(
+        views=[v['id'] for v in coverage_views],
+        depth_sha256={str(v['id']):hashlib.sha256(Path(by_id[v['id']]['depth_npy']).read_bytes()).hexdigest() for v in coverage_views},
+        camera_package_sha256=manifest['calibration_sha256'],GT_read=False),indent=2))
     for item in mask_audit:
         item['stage']='component_region_before_named_exclusions'
         item['final_masks_directory']='part_masks'

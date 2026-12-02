@@ -2,7 +2,9 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { join, resolve } from "node:path";
-import { runPaint } from "../../upstream/Procedura/src/pipeline/paint.ts";
+import { pathToFileURL } from "node:url";
+if (!process.env.PROCEDURA_UPSTREAM) throw new Error("Verified Procedura source path required");
+const { runPaint } = await import(pathToFileURL(join(process.env.PROCEDURA_UPSTREAM, "src/pipeline/paint.ts")).href);
 
 const output = resolve(process.argv[2]!);
 const digest = () => createHash("sha256").update(readFileSync(join(output,"final.scad"))).digest("hex");

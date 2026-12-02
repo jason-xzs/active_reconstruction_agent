@@ -51,6 +51,11 @@ def authentication_manifest(mode,credential_file,environment):
 
 def cli_environment(mode):
     env={k:v for k,v in os.environ.items() if not any(s in k.upper() for s in ('KEY','TOKEN','SECRET','AUTH'))}
+    # This CLI is an experiment owned by the harness, not a nested IDE turn.
+    # Keep CODEX_HOME for saved account credentials; select its task thread only
+    # through the explicit `exec resume` argument recorded by the harness.
+    for key in ('CODEX_INTERNAL_ORIGINATOR_OVERRIDE','CODEX_THREAD_ID','CODEX_SESSION_ID','CODEX_TOOL_CALL_ID'):
+        env.pop(key,None)
     if mode=='chatgpt':
         env={k:v for k,v in env.items() if not k.startswith('GPT6_ASTRA') and k!='OPENAI_BASE_URL'}
     else:env['HARNESS_LOCAL_AUTH']='loopback-only'

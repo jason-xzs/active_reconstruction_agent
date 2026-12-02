@@ -54,6 +54,9 @@ def main():
         ImageDraw.Draw(detail).text((8,6),f'View {i}: acquired RGB | estimated-pose render; SAME {cw}x{ch}px crop enlarged, no new detail',fill='black')
         detail_path=review/f'review_detail_{i:02d}.jpg';detail.save(detail_path,quality=92);detail_paths.append(detail_path.name)
     result=dict(vertices=len(vertices),triangles=len(faces),views=diagnostics,review_pairs=paths,detail_review_pairs=detail_paths,
+        whole_mesh_extents_m=np.ptp(vertices,axis=0).tolist(),
+        central_99_percent_vertex_extents_m=np.diff(np.quantile(vertices,[.005,.995],axis=0),axis=0)[0].tolist(),
+        extent_diagnostic_scope='A large full-versus-central extent difference can reveal sparse distant geometry outside the photographed crop. Inspect raw masks and camera-Z layers. Percentiles do not identify background or authorize deleting real thin parts; reported size metrics still use the full mesh.',
         priority_view_ids=priority_views(diagnostics),
         review_instruction='Inspect the largest source/render discrepancies first. A full object render behind a nearer measured robot surface is expected occlusion, not evidence that the object should be deleted. Occlusion does not certify hidden geometry. Depth agreement and fused-view count do not establish colors or identity. No universal quality threshold is imposed here.',
         unmasked_scene_depth_source=source_path,

@@ -14,6 +14,7 @@ import numpy as np
 sys.path.insert(0,str(Path(__file__).parent))
 from blender_part_edit_probe import state
 from blender_solid_tools import scene_geometry_signature
+from blender_world_scale import world_axis_scale
 
 
 def main():
@@ -30,14 +31,11 @@ def main():
             results.append(dict(target=target.name,accepted=False,reason='empty_or_faceless_predicted_object',
                                 vertices=baseline[target.name]['vertices'],faces=baseline[target.name]['faces']))
             continue
-        original=[v.co.copy() for v in target.data.vertices]
         bounds=np.asarray(baseline[target.name]['bounds']);axis=int(np.argmax(bounds[1]-bounds[0]))
-        center=bounds.mean(0);inverse=target.matrix_world.inverted()
+        center=bounds.mean(0);restore_dimension=None
         try:
-            for vertex in target.data.vertices:
-                point=target.matrix_world@vertex.co
-                point[axis]=center[axis]+1.1*(point[axis]-center[axis]);vertex.co=inverse@point
-            target.data.update();bpy.context.view_layer.update();after=state(objects)
+            restore_dimension=world_axis_scale([target],axis,center,1.1)
+            after=state(objects)
             extent=bounds[1,axis]-bounds[0,axis]
             measured=np.asarray(after[target.name]['bounds'])
             factor=float((measured[1,axis]-measured[0,axis])/extent) if extent>1e-12 else None
@@ -52,8 +50,7 @@ def main():
                 material_bindings_preserved=material_ok,accepted=passed,
                 operations={'dimension':passed}))
         finally:
-            for vertex,coordinate in zip(target.data.vertices,original):vertex.co=coordinate
-            target.data.update();bpy.context.view_layer.update()
+            if restore_dimension:restore_dimension()
         if state(objects)!=baseline:raise RuntimeError('Edit audit failed to restore original scene')
         operations=results[-1]['operations']
         # Pose edit in world coordinates, followed by exact restoration.
@@ -101,7 +98,7 @@ def main():
         results[-1]['accepted']=all(operations.values())
     report=dict(source=str(args.source.resolve()),source_sha256=hashlib.sha256(args.source.read_bytes()).hexdigest(),
         union_geometry_signature=union,predicted_objects=len(objects),passed=sum(r['accepted'] for r in results),
-        all_passed=bool(results) and all(r['accepted'] for r in results),results=results,GT_read=False,API_calls=0,
+        all_passed=bool(results) and all(r['accepted'] for r in results),results=results,dimension_operation='world_axis_transform_after_modifiers_v2',GT_read=False,API_calls=0,
         scope='Every predicted object tested independently with dimension scaling, 5mm world translation, scene removal and isolated material assignment. Exact non-target geometry/material bindings preserved and each operation restored. This does not establish physical component correctness, automatic semantic target selection or mechanical-mate validity.')
     args.output.parent.mkdir(parents=True,exist_ok=True)
     args.output.write_text(json.dumps(report,indent=2));print(json.dumps({k:report[k] for k in ('predicted_objects','passed','all_passed')}))

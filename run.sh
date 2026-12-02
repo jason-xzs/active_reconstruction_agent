@@ -4,7 +4,25 @@ set -euo pipefail
 umask 077
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# Current experiments use the frozen release explicitly. Historical defaults
+# must not silently select API authentication, a different model or a mesh route.
+if [[ "${1:-}" == --legacy ]]; then
+  shift
+else
+  case "${1:-}" in
+    --validated-program|--check-real|--status|--logs|--stop|--help|-h|"") ;;
+    *)
+      printf '%s\n' '请显式选择当前入口：./run.sh --validated-program --inputs <原始输入.json> --output <新目录>。' >&2
+      printf '%s\n' '旧命令需在最前面加 --legacy；不会自动切换账号、模型或重建路线。' >&2
+      exit 2
+      ;;
+  esac
+fi
 case "${1:-}" in
+  --validated-program)
+    shift
+    exec python3 "$ROOT_DIR/scripts/run_validated_program.py" "$@"
+    ;;
   --check-real)
     exec python3 "$ROOT_DIR/scripts/validate_real_config.py" --config "${2:?provide a real robot config JSON}"
     ;;
@@ -13,29 +31,20 @@ case "${1:-}" in
     shift
     exec python3 "$ROOT_DIR/scripts/background_job.py" "$operation" "$@"
     ;;
-  --help|-h)
+  --help|-h|"")
     cat <<'USAGE'
-用法：./run.sh --name cube [--replace] [仿真参数，如 --object cube]
-从运行配置或 ASTRA_AUTH_FILE 指定的本地凭据读取 key 并提交后台；也支持终端隐藏输入。
-复用已验证的 RGB 测量/编辑配置：./scripts/run_rgb_loop.sh --name <名称> --object teddy [仿真参数]
+当前重建入口：./run.sh --validated-program --release <本地版本记录.json> --inputs <原始输入.json> --output <新输出目录>
+  --check-only      只检查固定版本与输入，不调用模型
+版本记录由 --release 或 PAMI_PROGRAM_RELEASE 指定，也可放在本地 configs/active_program_release.json。
+GitHub 仅同步代码；版本记录、实验结果和论文保留在研究工作区。
+Agent 从原始 RGB-D 测量并编写 Blender 程序，不提供初始 TSDF 网格。
+仿真实验按已登记的 cohort 脚本执行；先查 docs/CURRENT_WORK.md 与实际进程，避免重复启动。
   --status [名称]  查看状态（默认最近任务；不需要 key）
   --logs [名称]    跟踪日志（Ctrl+C 只退出查看，不停止任务）
   --stop [名称]    停止任务
-  --name <名称>      输出目录名称，如 cube、doll；不生成时间戳
-  --replace          明确替换同名已结束结果；运行中的任务不可覆盖
-  --reconstruct <名称或路径>  用 VIGA + 所选模型 + Blender 重建已有观测，输出另起名称
-  --procedura <名称或路径>   用官方 Procedura 对已有 RGB 观测做独立建模对照
-  --model <模型ID>    抓取、视觉定位和建模统一使用此模型；默认 gpt-6-astra
-  --reasoning-effort <强度>  默认 high
-  --geometry-backend code|rgb-mvs|rgb-code|rgbd-mesh  代码 / RGB网格 / RGB约束代码 / 实测深度网格
-  --asset <asset.json>  使用注册的新资产（替代 --object）
-  --sensor-mode rgb|top_rgbd|rgbd  纯RGB / 顶部深度 / 三相机RGB-D；均不使用物体真值
-  --task grasp       只抓取和验证抬升；默认 full 继续观察/重建
   --check-real <配置.json>  离线检查真机配置，不加载 SDK、不连接或移动设备
-  --wait-key         先创建后台任务，等待用户用 --key 输入密钥
-  --key [名称]     仅向等待中的任务隐藏输入 key；不启动第二份任务
-  --retry [名称]   修复接口后重试启动检查；沿用后台内存 key
-结果与日志保存在 outputs/<名称>/。
+历史命令：./run.sh --legacy <旧参数>，仅用于明确复现旧流程。
+当前研究结果以完整对象组的实际评测为准，入口通过检查不等于质量达标。
 USAGE
     exit 0
     ;;

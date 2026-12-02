@@ -9,6 +9,7 @@ import argparse,json,shutil,sys
 from pathlib import Path
 import numpy as np
 from PIL import Image
+from geometry.fusion_resolution import fusion_parameters
 
 
 def largest_connected_component(parent,point_counts):
@@ -24,9 +25,10 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--source',type=Path,required=True);p.add_argument('--output',type=Path,required=True)
     p.add_argument('--colored-fine',action='store_true',help='Offline variant: use observed color in the two fine ICP stages')
+    p.add_argument('--online-candidate',action='store_true',help='Default harness candidate requiring original/photo comparison, never independent acceptance')
     a=p.parse_args();out=a.output.resolve();out.mkdir(parents=True,exist_ok=False)
     (out/'source_snapshot.py').write_bytes(Path(__file__).read_bytes())
-    (out/'invocation.json').write_text(json.dumps(dict(source=str(a.source.resolve()),colored_fine=a.colored_fine,GT_used=False,API_calls=0),indent=2))
+    (out/'invocation.json').write_text(json.dumps(dict(source=str(a.source.resolve()),colored_fine=a.colored_fine,online_candidate=a.online_candidate,GT_used=False,API_calls=0),indent=2))
     report=json.loads((a.source/'report.json').read_text())
     if report['camera_extrinsics_supplied'] or not report['input_preprocessing_verified']:raise ValueError('Pose-free sensor provenance required')
     sys.path.insert(0,str(WORKSPACE/'omnisugar/software/open3d-baseline-py311'));import open3d as o3d
@@ -89,7 +91,8 @@ def main():
     reg.global_optimization(graph,reg.GlobalOptimizationLevenbergMarquardt(),reg.GlobalOptimizationConvergenceCriteria(),
         reg.GlobalOptimizationOption(max_correspondence_distance=.003,edge_prune_threshold=.25,preference_loop_closure=1.,reference_node=indices[anchor]))
     for i,k in indices.items():poses[i]=np.asarray(graph.nodes[k].pose)
-    volume=o3d.pipelines.integration.ScalableTSDFVolume(voxel_length=.001,sdf_trunc=.004,color_type=o3d.pipelines.integration.TSDFVolumeColorType.RGB8)
+    parameters=fusion_parameters(previous=report)
+    volume=o3d.pipelines.integration.ScalableTSDFVolume(voxel_length=parameters['voxel_m'],sdf_trunc=parameters['sdf_trunc_m'],color_type=o3d.pipelines.integration.TSDFVolumeColorType.RGB8)
     for i in included:
         rgbd=o3d.geometry.RGBDImage.create_from_color_and_depth(o3d.geometry.Image(np.ascontiguousarray(images[i])),
             o3d.geometry.Image(np.ascontiguousarray(depths[i].astype(np.float32))),depth_scale=1,depth_trunc=4,convert_rgb_to_intensity=False)
@@ -100,9 +103,9 @@ def main():
     report.update(T_reference_camera=[t.tolist() for t in poses],fused_view_ids=included,previous_fused_view_ids=report['fused_view_ids'],
         pose_graph_diagnostics=diagnostics,pose_graph_tree=[list(e) for e in sorted(tree)],pose_graph_reference_view=anchor,
         recovery_source='Joint measured-overlap pose graph, held-out pairwise support, no supplied camera pose',
-        registration_verified=False,GT_used=False,API_calls=0,vertices=len(mesh.vertices),triangles=len(mesh.triangles))
+        registration_verified=False,GT_used=False,API_calls=0,vertices=len(mesh.vertices),triangles=len(mesh.triangles),surface_fusion_parameters=parameters)
     report['pose_graph_variant']='geometry_coarse_colored_fine' if a.colored_fine else 'point_to_plane_geometry'
-    report['offline_variant_only']=True
+    report['offline_variant_only']=not a.online_candidate
     (out/'report.json').write_text(json.dumps(report,indent=2));print(json.dumps(dict(fused_views=included,edges=len(edges),triangles=len(mesh.triangles))))
 
 

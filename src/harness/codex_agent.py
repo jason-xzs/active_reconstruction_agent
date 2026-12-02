@@ -4,7 +4,7 @@ Camera purposes use separate threads, optionally resumed within each purpose.
 Manipulation RGB never becomes reconstruction context. A physical primitive is submitted per boundary; its
 measured outcome is supplied at the next boundary, not fabricated at submission.
 """
-import base64,hashlib,io,json,os,shutil,subprocess,time
+import base64,hashlib,io,json,os,shutil,subprocess,sys,time
 from pathlib import Path
 from PIL import Image
 from policy.agent_gateway import AgentConfig,AgentAPIError
@@ -19,7 +19,7 @@ from harness.programs import control_action
 from harness.asset_tools import EDIT_INTERFACE,texture_edit_feedback
 
 ROOT=Path(__file__).resolve().parents[2]
-PYTHON=os.environ.get('VIGA_PYTHON') or __import__('sys').executable
+PYTHON=os.getenv('VIGA_PYTHON') or sys.executable
 
 
 def image_data(path,maximum=(640,480)):
@@ -39,6 +39,9 @@ class CodexHarnessAgent:
         self.output=Path(output).resolve();self.directory=self.output/'harness';self.directory.mkdir(exist_ok=True)
         from harness.workflows import preflight
         self.workflow_release=preflight()
+        if configuration.get('no_camera_calibration'):
+            from harness.dependencies import verify_local_backends
+            self.workflow_release['local_dependencies']=verify_local_backends()
         (self.directory/'startup_contract.json').write_text(json.dumps(self.workflow_release,indent=2))
         self.authentication=authentication_mode();self.config=harness_config(self.authentication)
         self.memory=TaskMemory(self.directory/'memory',configuration)
@@ -352,6 +355,12 @@ class CodexHarnessAgent:
             if observation.get('task_stage')=='fixed_reconstruction':
                 from harness.rgb_control import FIXED_RECONSTRUCTION_PROMPT
                 instructions=FIXED_RECONSTRUCTION_PROMPT
+                if observation.get('input_mode')=='raw_observations':
+                    from harness.rgb_control import RAW_RECONSTRUCTION_PROMPT
+                    instructions=RAW_RECONSTRUCTION_PROMPT
+                    if observation.get('construction_mode')=='program':
+                        from harness.rgb_control import PROGRAM_RECONSTRUCTION_PROMPT
+                        instructions=PROGRAM_RECONSTRUCTION_PROMPT
             instructions_path=self.directory/'rgb_instructions.txt'
             instructions_path.write_text(instructions)
             prompt=instructions+'\nCURRENT INPUT: '+json.dumps({
@@ -360,7 +369,7 @@ class CodexHarnessAgent:
                 'episode_lessons':self.memory.episode_lessons(),
                 'prior_execution_examples':self.memory.prior_examples(),
                 'recent_tool_outcomes':self.memory.recent_tool_outcomes(),
-                'operating_workflows':workflow_context(self.purpose,observation.get('task_stage')),
+                'operating_workflows':workflow_context(self.purpose,observation.get('task_stage'),construction_mode=observation.get('construction_mode')),
                 'session_handoff':{'strategy':self.session_strategy,'continued_thread':self.threads.get(self.purpose) if self.session_strategy=='resume-purpose' else None,
                     'instruction':'Current measured state and state_version supersede earlier snapshots. Do not replay an old submitted action. Retain prior reasoning and unresolved defects; verify them against current feedback.'},
                 'recent_evidence':[e for e in self.memory.events if e.get('purpose')==self.purpose and e['kind']=='depth_inspection'][-2:]})
@@ -370,7 +379,7 @@ class CodexHarnessAgent:
         config={**provider_settings(self.authentication,self.proxy),
             'model_instructions_file':str(instructions_path),
             'model_reasoning_effort':self.config.reasoning_effort,
-            'features.shell_tool':False,'features.unified_exec':False,
+            'features.shell_tool':False,'features.unified_exec':False,'features.apps':False,
             'mcp_servers.active_reconstruction.command':PYTHON,
             'mcp_servers.active_reconstruction.args':[str(ROOT/'scripts/codex_tools.py'),str(self.turn)],
             'mcp_servers.active_reconstruction.required':True,
@@ -395,6 +404,8 @@ class CodexHarnessAgent:
             os.chmod(events.name,0o600);os.chmod(errors.name,0o600)
             process=subprocess.Popen(command,stdin=subprocess.PIPE,stdout=events,stderr=errors,text=True,env=env,
                                      start_new_session=True)
+            (self.turn/'process_launch.json').write_text(json.dumps(dict(pid=process.pid,host_pid=os.getpid(),
+                started_unix=time.time(),purpose=self.purpose,resumed_thread=resumed_thread),indent=2))
             process.stdin.write(prompt);process.stdin.close();handled=set()
             try:
                 while process.poll() is None:
@@ -429,6 +440,8 @@ class CodexHarnessAgent:
                     process.terminate()
                     try:process.wait(timeout=10)
                     except subprocess.TimeoutExpired:process.kill();process.wait(timeout=5)
+                (self.turn/'process_terminal.json').write_text(json.dumps(dict(pid=process.pid,
+                    process_wait_completed=True,returncode=process.returncode),indent=2))
         usage=None;stream_interrupted=False;current_thread=None
         for line in (self.turn/'events.jsonl').read_text().splitlines():
             try:event=json.loads(line)
@@ -467,7 +480,7 @@ class CodexHarnessAgent:
             # Only retry an observed transport interruption before any action
             # handoff and after read-only tools. The simulator remains paused;
             # builds/edits and accepted controls must never be replayed.
-            read_only={'observe','memory','inspect_depth','inspect_depth_many','inspect_asset','inspect_view','inspect_components','inspect_capture_mask','compare_asset_versions'}
+            read_only={'observe','memory','inspect_depth','inspect_depth_many','inspect_capture_depth','inspect_correspondence','inspect_asset','inspect_view','inspect_components','inspect_capture_mask','compare_asset_versions'}
             requested=[json.loads(p.read_text()).get('name') for p in (self.turn/'requests').glob('*.json')]
             upstream_status=getattr(self.proxy,'upstream_http_status',None)
             hard_quota=getattr(self.proxy,'upstream_error_code',None) in ('insufficient_quota','billing_hard_limit_reached')

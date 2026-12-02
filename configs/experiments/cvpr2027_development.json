@@ -123,5 +123,8 @@
       "yaw_deg": -20.0
     }
   ],
-  "initial_condition_scope": "Predeclared rigid yaw/XY development conditions; no pitch/roll or category-disjoint generalization claim. Paired across methods. Simulator placement is never an Agent pose estimate."
+  "initial_condition_scope": "Predeclared rigid yaw/XY development conditions; no pitch/roll or category-disjoint generalization claim. Paired across methods. Simulator placement is never an Agent pose estimate.",
+  "configuration_status": "historical_retired_not_current_mainline",
+  "current_requirements": "configs/research_contract.json",
+  "current_method": "docs/CURRENT_METHOD.txt"
 }

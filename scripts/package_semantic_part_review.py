@@ -152,12 +152,15 @@ def main():
     total_area = sum(p.area for p in parts.values())
     reviewed={r['name'] for r in rows}
     unresolved_area = sum(p.area for name,p in parts.items() if name not in reviewed)
+    from sensing.unresolved_component_evidence import unresolved_card
+    unassigned=unresolved_card(names,reviewed,views,args.inputs,args.output,render)
     result = dict(source=str(args.partition), hypothesis_source=str(hypotheses), source_mesh_sha256=hashlib.sha256((args.partition / 'mesh.obj').read_bytes()).hexdigest(),
                   GT_read=False, API_calls=0, semantic_reference_frozen=False, semantic_acceptance=None,
                   proposal_count=len(rows), unresolved_surface_area_fraction=unresolved_area / total_area,
                   area_source='actual_exported_triangles',
                   scope='Development evidence packet; proposal masks are not independent labels. Review geometry, semantic ownership and editing separately.',
-                  parts=rows, uncertainty=proposal.get('uncertainty'))
+                  parts=rows+([unassigned] if unassigned else []),unassigned_surface=unassigned,
+                  uncertainty=proposal.get('uncertainty'))
     (args.output / 'manifest.json').write_text(json.dumps(result, indent=2) + '\n')
     print(json.dumps({k: result[k] for k in ['proposal_count', 'unresolved_surface_area_fraction', 'semantic_acceptance']}))
 

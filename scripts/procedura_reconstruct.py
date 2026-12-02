@@ -161,8 +161,10 @@ def main():
         (output/'renderer_preflight.log').write_text(content.replace(cfg.api_key,'[REDACTED]') if cfg.api_key else content)
         raise RuntimeError('Procedura Blender startup failed; see renderer_preflight.log')
     adapter=ROOT/'scripts'/('procedura_account_preload.ts' if mode == 'chatgpt' else 'procedura_responses_preload.ts')
+    from runtime.baseline_adaptation import adaptation_manifest
+    meta['local_adaptation']=adaptation_manifest('procedura',ROOT)
     meta['transport_adapter']={'path':str(adapter),'sha256':hashlib.sha256(adapter.read_bytes()).hexdigest(),
-        'protocol':('Saved Codex account decisions; original upstream messages/tools/executor; local transport adaptation'
+        'protocol':('Saved Codex account decisions; upstream messages/tools/executor plus appended multiview sensor context; adapted task brief'
                     if mode == 'chatgpt' else 'Responses API; official chat wire conversion only; upstream source unchanged')}
     command=[str(SOFTWARE/'bun/bin/bun'),'run','--preload',str(adapter),'scripts/procedura.ts','-o',str(output),
         '--prompt-file',str(output/'brief.txt'),'--image',str(reference),

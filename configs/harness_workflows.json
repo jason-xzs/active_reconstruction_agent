@@ -1,7 +1,21 @@
 {
-  "version": "2026-11-18-v12",
+  "version": "2026-11-20-v23",
   "scope": "Shipped, object-independent operating procedures. These are part of the harness implementation, not benchmark-specific learned examples or a model weight update.",
   "rules": [
+    {
+      "id": "construct_parts_from_observations",
+      "purpose": "reconstruction",
+      "requires_tools": [
+        "build_parts",
+        "reconstruct",
+        "inspect_asset",
+        "inspect_components"
+      ],
+      "instruction": "For raw-observation part modeling, the measured mesh is an optional geometric reference, not proof of a finished semantic asset. build_parts executes your Blender program to create named mesh objects using temporary measurement_objects for fitting shape and scale; reference objects are removed before export. Do not delete them yourself. Prefer complete visible functional units over disconnected triangle patches. Inspect all exported parts and original photos. Keep supported measured surfaces; label inferred completion. Do not apply arbitrary edits merely to satisfy a test: independent edit probes are a separate downstream evaluation. Retain a better measured candidate if construction fails and report the part-modeling limitation. Historical fixed-input inspection-only tasks retain their declared scope. measurement_objects can contain several meshes: do not assume element zero is the whole object. Blender color attributes can be POINT or CORNER domain: index POINT by vertex_index and CORNER by loop.index. Preserve vertex colors if no supported material change is intended. Inspect all declared visible structures, including small shaped joints/control features; two large limbs alone do not cover every visible functional region. Do not give semantic names to arbitrary PCA/k-means clusters: proximity is not identity. Locate proposed units in actual source images and check cross-view boundaries. group_components can project your selected photo regions before constructing or fitting named parts; inspect this projection too, as absent surfaces and registration errors remain possible. If only the measurement mesh is retained, the named-part task is incomplete even when the CLI turn ended normally.",
+      "regression_tests": [
+        "tests/test_raw_part_construction.py"
+      ]
+    },
     {
       "id": "prioritize_geometry_and_editable_structure",
       "purpose": "reconstruction",
@@ -27,11 +41,12 @@
         "reconstruct",
         "compare_asset_versions"
       ],
-      "instruction": "For a missing thin feature, inspect its source pixels and depth, then distinguish missing geometry from wrong part ownership. If the measured feature is present but fusion erased detail, reconstruct(voxel_m=0.0005) now changes the actual fusion grid while retaining the truncation range and existing estimated poses for identical photos; inspect the reported resolution and compare candidates. Finer fusion increases mesh size and cannot fix absent measurements or wrong poses. If the geometry exists but SAM chooses only a cap or leaks onto a neighbor, use explicit include/exclude polygons in group_components from full inspect_view coordinates, covering visible shaft and cap. Keep component identity stable across viewpoint changes; screen quadrants are not identities. Trace complementary visible surfaces and inspect the actual exported groups. A successful edit command or more assigned triangles is not proof of correct semantic ownership. If a broad frame/panel region also includes a clearly distinct selected peg, specify exclude_component_names on the broad component. These named exclusions are applied only in shared views; no automatic small-mask precedence is assumed. Inspect the resulting actual masks and groups; an exclusion cannot repair a badly drawn region or absent geometry. group_components returns component_coverage: distinguish visible_without_component_mask from conflicting_component_votes and faces not visible in accepted depth. Review the listed existing views and include missing observed sides before requesting new photos. No fixed 2-4-view cap applies. An editing unit need not be detachable or separately manufactured: preserve meaningful visible functional regions even if their joining seam is hidden. Color alone is insufficient, but a clearly shaped handle/control/insert is not invalid merely because removability is unknown.",
+      "instruction": "For a missing thin feature, inspect its source pixels and depth, then distinguish missing geometry from wrong part ownership. If the measured feature is present but fusion erased detail, reconstruct(voxel_m=0.0005) now changes the actual fusion grid while retaining the truncation range and existing estimated poses for identical photos; inspect the reported resolution and compare candidates. Finer fusion increases mesh size and cannot fix absent measurements or wrong poses. If the geometry exists but SAM chooses only a cap or leaks onto a neighbor, use explicit include/exclude polygons in group_components from full inspect_view coordinates, covering visible shaft and cap. Keep component identity stable across viewpoint changes; screen quadrants are not identities. Trace complementary visible surfaces and inspect the actual exported groups. A successful edit command or more assigned triangles is not proof of correct semantic ownership. If a broad frame/panel region also includes a clearly distinct selected peg, specify exclude_component_names on the broad component. These named exclusions are applied only in shared views; no automatic small-mask precedence is assumed. Inspect the resulting actual masks and groups; an exclusion cannot repair a badly drawn region or absent geometry. group_components returns component_coverage: distinguish visible_without_component_mask from conflicting_component_votes and faces not visible in accepted depth. Review the listed existing views and include missing observed sides before requesting new photos. No fixed 2-4-view cap applies. An editing unit need not be detachable or separately manufactured: preserve meaningful visible functional regions even if their joining seam is hidden. Color alone is insufficient, but a clearly shaped handle/control/insert is not invalid merely because removability is unknown. Visibility now checks all acquired views with accepted poses, including views without any component mask. component_seed_view_ids identifies photos with region labels; coverage_view_ids identifies photos examined for visibility. A photo with parts_with_masks=0 is still an acquired observation. Inspect and label its supported visible surfaces before treating them as missing measurements.",
       "regression_tests": [
         "tests/test_component_regions.py",
         "tests/test_pose_reuse.py",
-        "tests/test_observed_components.py"
+        "tests/test_observed_components.py",
+        "tests/test_component_coverage_entrypoint.py"
       ]
     },
     {
@@ -138,6 +153,97 @@
         "inspect_asset"
       ],
       "instruction": "Check capture image_boundary_contacts and raw context. A large recognizable fragment at the image edge is not a complete or overlapping view. When wrist frames are rejected, inspect whether the gripper occludes shared surfaces and whether the target is truncated; choose your own movement to obtain a wider, fully framed overlap with an accepted view before seeking another closeup. Preserve useful partial photos, but do not count saved wrist photos as a successful camera bridge. No hidden camera transform or motion macro is supplied."
+    },
+    {
+      "id": "validate_capture_coordinates_and_depth_cause",
+      "purpose": "reconstruction",
+      "requires_tools": [
+        "revise_capture_mask",
+        "capture_views",
+        "inspect_capture_mask"
+      ],
+      "instruction": "Use the SAME full-image 0..1000 units for the object box and all seed points; fractional 0..1 boxes are not accepted. Positive points must lie inside the intended object box; negative points may lie outside. Correct a rejected request from the source image; do not treat it as a new viewpoint or retry unchanged. Read segmentation_diagnostics: SAM_pixels is the mask before depth filtering; depth_rejected_pixels counts removals caused by invalid depth. If depth_rejected_pixels is zero, this filter did not cause the missing pixels. Inspect the RGB mask and source depth instead of guessing depth holes. This count alone does not certify complete object segmentation.",
+      "regression_tests": [
+        "tests/test_capture_prompt_units.py",
+        "tests/test_capture_mask_edits.py"
+      ]
+    },
+    {
+      "id": "inspect_camera_depth_before_background_filter",
+      "purpose": "reconstruction",
+      "requires_tools": [
+        "inspect_capture_depth",
+        "filter_capture_depth",
+        "reconstruct",
+        "compare_asset_versions"
+      ],
+      "instruction": "Inspect retained camera-Z depth alongside RGB before fusion, especially holes, handles, cages, gripper gaps and isolated far fragments. inspect_capture_depth works on every saved view, including fixed-photo tasks, and can query your selected full-image pixels. Its colors are numeric per-view depth bands, not semantic labels. Identify true rear object surfaces and background from RGB and sampled depths. When background is separable, filter_capture_depth keeps your explicit near/far interval, optionally in a local polygon; it does not guess the object extent. Inspect the result, preserve raw evidence, rebuild and compare. Do not automatically keep only the largest mesh component: legitimate disconnected parts can be lost. If object and background overlap in depth, use source-supported polygons or report ambiguity. A depth filter cannot recover missing geometry or fix bad camera poses.",
+      "regression_tests": [
+        "tests/test_capture_depth.py"
+      ]
+    },
+    {
+      "id": "remove_observed_background_plane",
+      "purpose": "reconstruction",
+      "requires_tools": [
+        "inspect_capture_depth",
+        "exclude_background_plane",
+        "inspect_capture_mask",
+        "reconstruct",
+        "compare_asset_versions"
+      ],
+      "instruction": "When visibly planar background leaks through holes but overlaps the object's camera-Z range, inspect_capture_depth and choose 3 to 8 spread-out full-image pixels on that same background outside the retained foreground mask. exclude_background_plane fits their raw depth in camera coordinates and removes retained pixels within your stated perpendicular plane tolerance. It uses no camera extrinsics or simulator table coordinates. Inspect the fitted plane, changed mask and object contacts: real surfaces close to the plane can also be removed. Rebuild and compare before retaining. A plane model is inappropriate for nonplanar background or ambiguous contact surfaces; use supported polygons or report the uncertainty. Never infer background solely from color or crop the mesh to a guessed size.",
+      "regression_tests": [
+        "tests/test_background_plane.py",
+        "tests/test_harness_workflows.py"
+      ]
+    },
+    {
+      "id": "trace_component_identity_and_label_observed_sides",
+      "purpose": "reconstruction",
+      "requires_tools": [
+        "inspect_correspondence",
+        "group_components",
+        "inspect_components",
+        "inspect_asset"
+      ],
+      "instruction": "Before combining similar components across photos, choose a distinctive retained point in a source view and inspect_correspondence. Verify the projected crops and depth support in the other views: screen upper/lower or left/right can swap while physical identity stays fixed. Use those verified full-image locations for stable component seeds. Projections with occlusion or depth disagreement are not correspondence truth. If group coverage reports visible_without_component_mask, these are acquired surfaces lacking labels, not missing photographs: inspect the high-coverage unlabelled views and add source-supported regions before attempting geometric completion or nearest-neighbour ownership propagation. Do not build an asset from a small labelled subset while dropping unresolved observed surfaces. Keep ambiguous geometry and state its ownership uncertainty. Whole-mesh and central vertex extents are diagnostics for outliers; neither authorizes automatic trimming.",
+      "regression_tests": [
+        "tests/test_capture_correspondence.py",
+        "tests/test_harness_workflows.py"
+      ]
+    },
+    {
+      "id": "compare_joint_registration_candidate",
+      "purpose": "reconstruction",
+      "requires_tools": [
+        "reconstruct",
+        "inspect_asset",
+        "compare_asset_versions",
+        "restore_asset_version"
+      ],
+      "instruction": "New or explicitly re-estimated views produce a joint geometric registration candidate as well as the original measurement. A high fused-view count is not proof of correct alignment. Compare the retained candidates on the same source photographs before finishing; inspect distinctive handles, thin structures, holes, duplicate surfaces and unrelated foreground. Restore the source-supported candidate when the proposed joint solution is worse. A mask-only rebuild keeps the previous pose estimates."
+    },
+    {
+      "id": "inspect_unassigned_surface_before_construction",
+      "purpose": "reconstruction",
+      "requires_tools": [
+        "group_components",
+        "inspect_components",
+        "inspect_view",
+        "build_parts"
+      ],
+      "instruction": "group_components now displays actual unassigned exported surface against original photos, including views that have no part masks. UnresolvedSurface is not background, an extra semantic part, or a default member of the largest named group. Inspect its highlighted source views and add supported complementary component masks before copying or merging measured surfaces in build_parts. Preserve uncertain ownership explicitly. A radial/axis/nearest-center guess or merging all unresolved faces into a body is not source-supported identity. Correct masks while keeping good measured surface geometry; do not replace the whole object with approximate primitives merely to create names. This diagnostic uses estimated poses and does not establish semantic acceptance.",
+      "regression_tests": [
+        "tests/test_unresolved_component_evidence.py"
+      ]
+    },
+    {
+      "id": "check_constructed_surface_retention",
+      "purpose": "reconstruction",
+      "requires_tools": ["build_parts", "inspect_components", "compare_asset_versions"],
+      "instruction": "build_parts reports construction_surface_retention: sampled distances from each PRE-CODE measured group to your exported parts, and back, in the unchanged estimated metric frame. References are removed on export; copying just named groups can silently discard UnresolvedSurface and other measured surfaces. Inspect groups with low retained fractions against original photos, repair unintended loss or explicitly preserve uncertain surfaces without pretending they are verified semantic parts. Distances do not establish part identity, true completeness, or an automatic winner; removing a photographed gripper can intentionally reduce retention. Do not keep a geometrically poor part model merely because it has names. The original reference and every candidate remain available for comparison or restoration.",
+      "regression_tests": ["tests/test_blender_surface_retention.py", "tests/test_raw_part_construction.py"]
     }
   ]
 }

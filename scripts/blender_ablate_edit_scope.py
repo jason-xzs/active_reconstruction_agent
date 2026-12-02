@@ -10,6 +10,7 @@ import bpy
 import numpy as np
 sys.path.insert(0,str(Path(__file__).parent))
 from blender_part_edit_probe import state
+from blender_world_scale import world_axis_scale
 
 
 def main():
@@ -30,16 +31,14 @@ def main():
                 matrices={o.name:o.matrix_world.copy() for o in selected}
                 collections={o.name:list(o.users_collection) for o in selected}
                 materials={o.name:list(o.data.materials) for o in selected}
-                material=None
+                material=None;restore_dimension=None
                 try:
                     if operation=='material':
                         material=bpy.data.materials.new('scope_probe');material.diffuse_color=(.8,.12,.08,1.)
+                    if operation=='dimension':restore_dimension=world_axis_scale(selected,axis,center,1.1)
                     for o in selected:
                         if operation=='dimension':
-                            inverse=o.matrix_world.inverted()
-                            for v in o.data.vertices:
-                                point=o.matrix_world@v.co;point[axis]=center[axis]+1.1*(point[axis]-center[axis]);v.co=inverse@point
-                            o.data.update()
+                            continue
                         elif operation=='translation':
                             matrix=o.matrix_world.copy();matrix.translation.x+=.005;o.matrix_world=matrix
                         elif operation=='removal':
@@ -56,10 +55,10 @@ def main():
                         target_ok=extent>0 and abs((actual[1,axis]-actual[0,axis])/extent-1.1)<1e-5
                     operations[operation]=bool(target_ok and preserved)
                 finally:
+                    if restore_dimension:restore_dimension()
                     for o in selected:
                         if operation=='dimension':
-                            for v,coordinate in zip(o.data.vertices,coords[o.name]):v.co=coordinate
-                            o.data.update()
+                            continue
                         elif operation=='translation':o.matrix_world=matrices[o.name]
                         elif operation=='removal':
                             for collection in collections[o.name]:collection.objects.link(o)

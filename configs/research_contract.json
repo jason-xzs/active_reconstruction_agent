@@ -38,9 +38,12 @@
   "part_primary_target": "Meaningful visible, named, independently editable components following the editing motivation of Procedura; not exact hidden manufacturing CAD decomposition",
   "part_primary_evaluation": "Freeze source-image semantic inventory, evidence and allowed ambiguity before output review; assess completeness, boundary/identity coherence, correct-target edits and preservation of unrelated regions",
   "CAD_part_matching_role": "auxiliary_geometry_and_correspondence_diagnostic_only",
-  "authentication_authority": "User explicitly switched after API credit exhaustion; preserve existing project memories and prior evidence",
+  "authentication_authority": "2026-11-23 latest user: 那就改用账号登录的codex吧. Use current saved ChatGPT account for new tasks; keep prior API histories, evidence, costs and frozen experience.",
   "contribution_1": "Unified unknown-extrinsic embodied coding loop: image-driven grasping, acquisition, reconstruction, review and repair; evaluate quality and cost rather than grasp success-rate ranking",
   "C1_required_evidence": "Across objects compare limited initial observations with the completed acquisition/reconstruction loop: coverage, geometry, appearance and cost; retain incomplete runs",
   "equal_budget_view_selection_role": "Secondary selector comparison; required only for a claim of smarter view selection than uniform sampling, not a pass condition for the current unified-framework C1",
-  "contribution_2": "Meaningful visible semantic components with source-supported identity and independent local edits; analytic edit-conditioned next-view formula is not the current C2"
+  "contribution_2": "Meaningful visible semantic components with source-supported identity and independent local edits; analytic edit-conditioned next-view formula is not the current C2",
+  "raw_observation_modeling": "User prefers Agent-controlled measurement and construction from raw observations, with all performed stages and costs recorded. A mesh supplied outside the counted modeling run cannot be presented as end-to-end raw-observation modeling.",
+  "part_editing_role": "Named meaningful part construction is the primary output. Actual edit instructions test downstream editability; arbitrary edits are not required for every reconstruction.",
+  "authentication_record": "/share/personal/xiangzishang/code/active_reconstruction_agent/experiments/uncalibrated_loop_v42/authorization.json"
 }

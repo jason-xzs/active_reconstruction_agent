@@ -5,7 +5,7 @@ Outputs stay separate from the historical calibrated reconstruction results.
 """
 from _bootstrap import ROOT
 from project_paths import WORKSPACE
-import argparse,json,sys,hashlib,time
+import argparse,json,os,sys,hashlib,time
 from pathlib import Path
 import numpy as np
 from PIL import Image
@@ -15,13 +15,17 @@ from geometry.fusion_resolution import fusion_parameters
 
 def main():
     p=argparse.ArgumentParser();p.add_argument('--inputs',type=Path,required=True)
-    p.add_argument('--output',type=Path,required=True);p.add_argument('--device',default='cuda:3')
+    p.add_argument('--output',type=Path,required=True);p.add_argument('--device',default=os.getenv('PERCEPTION_DEVICE','cuda:3'))
     p.add_argument('--refine-measured-overlap',action='store_true')
     p.add_argument('--voxel-m',type=float,default=.001)
     p.add_argument('--sdf-trunc-m',type=float,default=.004)
     p.add_argument('--surface-metric-init',action='store_true',help='Experimental scale from object surface distances, not camera-depth ratios')
     p.add_argument('--crop-foreground',action='store_true',help='Observation-only foreground crop for pose inference; transform factory intrinsics consistently')
-    a=p.parse_args();parameters=fusion_parameters(a.voxel_m,{'surface_fusion_parameters':{'sdf_trunc_m':a.sdf_trunc_m}});data=load_pose_free(a.inputs);out=a.output.resolve();out.mkdir(parents=True,exist_ok=False)
+    p.add_argument('--measurement-only',action='store_true',help='Save measured depth and estimated poses without constructing a TSDF or any surface mesh')
+    a=p.parse_args();parameters=fusion_parameters(a.voxel_m,{'surface_fusion_parameters':{'sdf_trunc_m':a.sdf_trunc_m}});data=load_pose_free(a.inputs)
+    if any(not verified_mask_source(r.get('mask_source')) for r in data['records']):
+        raise ValueError('All input masks require declared observation-only segmentation before reconstruction')
+    out=a.output.resolve();out.mkdir(parents=True,exist_ok=False)
     sys.path[:0]=[str(WORKSPACE/'omnisugar/software/open3d-baseline-py311'),
                  str(WORKSPACE/'omnisugar/software/da3-deps'),str(WORKSPACE/'omnisugar/software/pycolmap-cuda12'),
                  str(WORKSPACE/'code/upstream/Depth-Anything-3/src')]
@@ -108,16 +112,18 @@ def main():
         for j in range(i):
             dist=np.asarray(clouds[i].compute_point_cloud_distance(clouds[j]))
             consistency.append(dict(a=i,b=j,source_fraction_within_3mm=float((dist<.003).mean()),median_distance_mm=float(np.median(dist)*1000)))
-    # Diagnostic fusion only: do not label guessed poses as verified records.
-    volume=o3d.pipelines.integration.ScalableTSDFVolume(voxel_length=parameters['voxel_m'],sdf_trunc=parameters['sdf_trunc_m'],
-        color_type=o3d.pipelines.integration.TSDFVolumeColorType.RGB8)
     fused_ids={0}|{r['view'] for r in refinement if r['accepted']} if a.refine_measured_overlap else set(range(len(poses)))
-    for i,(rgb,d,k,t) in enumerate(zip(arrays,depths,intrinsics,poses)):
-        if i not in fused_ids:continue
-        rgbd=o3d.geometry.RGBDImage.create_from_color_and_depth(o3d.geometry.Image(np.ascontiguousarray(rgb)),
-            o3d.geometry.Image(np.ascontiguousarray(d.astype(np.float32))),depth_scale=1,depth_trunc=4,convert_rgb_to_intensity=False)
-        volume.integrate(rgbd,o3d.camera.PinholeCameraIntrinsic(504,504,*k),np.linalg.inv(t))
-    mesh=volume.extract_triangle_mesh();o3d.io.write_triangle_mesh(str(out/'candidate.ply'),mesh)
+    mesh=None
+    if not a.measurement_only:
+        # Diagnostic fusion only: do not label guessed poses as verified records.
+        volume=o3d.pipelines.integration.ScalableTSDFVolume(voxel_length=parameters['voxel_m'],sdf_trunc=parameters['sdf_trunc_m'],
+            color_type=o3d.pipelines.integration.TSDFVolumeColorType.RGB8)
+        for i,(rgb,d,k,t) in enumerate(zip(arrays,depths,intrinsics,poses)):
+            if i not in fused_ids:continue
+            rgbd=o3d.geometry.RGBDImage.create_from_color_and_depth(o3d.geometry.Image(np.ascontiguousarray(rgb)),
+                o3d.geometry.Image(np.ascontiguousarray(d.astype(np.float32))),depth_scale=1,depth_trunc=4,convert_rgb_to_intensity=False)
+            volume.integrate(rgbd,o3d.camera.PinholeCameraIntrinsic(504,504,*k),np.linalg.inv(t))
+        mesh=volume.extract_triangle_mesh();o3d.io.write_triangle_mesh(str(out/'candidate.ply'),mesh)
     np.savez_compressed(out/'processed_depths.npz',*depths)
     report=dict(camera_extrinsics_supplied=False,hand_eye_supplied=False,GT_used=False,API_calls=0,
         mask_sources=[r.get('mask_source','undeclared_legacy_input') for r in data['records']],
@@ -126,13 +132,15 @@ def main():
         metric_scale_source='single median of sensor-depth/predicted-depth ratios; no CAD alignment',
         sensor_intrinsics_source='factory metadata used to unproject sensor depth only',
         input_manifest_sha256=hashlib.sha256(a.inputs.read_bytes()).hexdigest(),
+        input_view_ids=[r['id'] for r in data['records']],
         metric_scale=scale,per_view_scale_ratios=ratios,relative_scale_spread=relative_spread,
         T_reference_camera=[t.tolist() for t in poses],pairwise_surface_diagnostics=consistency,
         processed_intrinsics=intrinsics,
         surface_fusion_parameters=parameters,
         foreground_crop_for_pose=a.crop_foreground,pose_image_crops=crops,
-        measured_overlap_refinement=refinement,fused_view_ids=sorted(fused_ids),
-        vertices=len(mesh.vertices),triangles=len(mesh.triangles),elapsed_s=time.monotonic()-started,
+        measured_overlap_refinement=refinement,fused_view_ids=[] if a.measurement_only else sorted(fused_ids),
+        accepted_view_ids=sorted(fused_ids),measurement_only=a.measurement_only,surface_mesh_created=mesh is not None,
+        vertices=len(mesh.vertices) if mesh is not None else 0,triangles=len(mesh.triangles) if mesh is not None else 0,elapsed_s=time.monotonic()-started,
         quality_accepted=None,acceptance_status='not_assessed',registration_verified=False,
         limitations='Independent geometric registration and loop consistency remain required. Pairwise nonoverlap is not alone a pose error; symmetric objects and hidden surfaces are ambiguous.')
     if metric_init:report.update(metric_initialization=metric_init,metric_scale_source=metric_init['metric_scale_source'])

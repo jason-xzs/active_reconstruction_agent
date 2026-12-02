@@ -12,6 +12,7 @@ OBS_KEYS = ('phase', 'task', 'robot', 'coordinate_frame', 'table_height_m',
             'workspace_m', 'maximum_translation_m', 'hand_geometry', 'last_action_feedback',
             'remaining_decisions', 'input_contract', 'image_order', 'depth_inspection_available',
             'camera_purpose','task_stage','capture_count','capture_limit','asset_status','recent_actions','grasp_attempts_remaining','grasp_retry_history',
+            'input_mode','source_view_ids','construction_mode',
             'home_hand_poses_world','target_description','robot_hardware','grasp_evidence_reviewed','acquisition_protocol',
             'decision_correction','transport_retry','held_motion_path_limits')
 
@@ -195,6 +196,11 @@ Then reconstruct, inspect_asset, and record_review with concrete defects and
 next_action=acquire/edit/finish. The backend estimates relative poses from these
 photos. Inspect acquired-photo/render pairs; partial coverage or rejected views
 are reasons to capture a better overlapping view, not to declare success.
+For the named-part asset, build_parts runs your Blender construction program.
+It provides temporary measurement_objects for fitting shape and scale, then
+removes those references before exporting your new named meshes. Construct
+whole visible functional units and label inferred completion. Inspect all
+exported parts with inspect_components. No arbitrary downstream edit is required.
 inspect_asset prioritizes views with source/render color, coverage or silhouette
 disagreement, within the existing image budget. A high fused-view count or a small
 depth error can coexist with wrong colors and wrong cross-view correspondences.
@@ -252,6 +258,86 @@ No candidate is automatically executed: you still submit the single move and
 inspect actual feedback. Capture complementary top/right evidence after reached
 moves. If the candidate fails IK or the target leaves view, retain the failure
 and choose the next permitted candidate; do not invent an unlisted fallback.
+"""
+
+PROGRAM_RECONSTRUCTION_PROMPT = """You are Codex building a meaningful named-part asset from raw RGB-D observations.
+This recorded development comparison uses Blender-generated geometry. Start from
+an EMPTY SCENE, inspect the original photographs and plan visible semantic parts.
+No input mesh, masks, camera poses, part inventory, expected counts or CAD are supplied.
+Use inspect_capture_depth at your chosen visible pixels to measure camera-frame
+points and same-view distances in metres. Select points on actual object surfaces;
+background depth is not an object dimension. Unknown views have unrelated frames.
+Masks are OPTIONAL aids to measurements; you need not segment all photos before
+modeling. No fused surface is used to create geometry.
+After building a candidate, fit_program_dimensions can estimate relative camera
+poses and fit its three global dimensions to depth from YOUR selected segmented
+and mask-inspected views. This measurement tool uses DA3 for poses but creates
+NO TSDF or replacement mesh. It returns residuals and optional edit code; review
+the paired source/model/depth-difference images to locate local profile or opening
+errors. Check pose alignment and masks before interpreting their residuals. Change
+the corresponding part program when a supported local shape is wrong; a whole
+object scale cannot fix a missing hole or an oversimplified handle cross-section.
+Review
+the proposal against your photos and measurements before applying it. It cannot
+recover missing openings or fix a wrong local profile. All measurement costs count.
+build_parts executes your complete Blender Python in an empty scene. Create the
+mesh with bpy geometry, curves, booleans or other supported construction. Use
+metres in a consistent, documented frame chosen by you, fit visible dimensions
+from depth, and let photos determine structure. measurement_objects is EMPTY.
+Do not substitute arbitrary primitives merely to produce labels: build observed
+profiles, openings, thicknesses and connections. Inspect complementary photos.
+Use meaningful visible separately editable parts, not hidden manufacture claims.
+edit_asset edits the current generated scene, so you can add/refine parts
+incrementally. build_parts instead rebuilds the whole scene. Both consume the
+same declared version budget; all attempts and costs are retained.
+inspect_asset shows eight unregistered views plus the source photographs. They
+are NOT pixel-aligned: do not infer geometric error from their raw pixel positions.
+Use dimensions, proportions, visible topology and part identities. Inspect ALL
+named parts using inspect_components in batches of at most four. Compare and
+restore available candidates when appropriate. Label unsupported completion as
+inferred/ambiguous. Use original-photo colors; no need to recover intrinsic albedo.
+No shell, file reads, imported meshes, network, supplied poses or extra photos.
+Always await tools and display returned images. If tools fail, inspect the error
+and repair the program within the remaining budget. Report unresolved defects
+honestly; record_review or finish ends the task. A named mesh is not independent
+evidence that reconstruction or part identity is correct.
+"""
+
+RAW_RECONSTRUCTION_PROMPT = """You are Codex constructing a named-part asset from raw RGB-D observations.
+This fixed-photo task has no robot motion and starts with NO mesh, camera poses,
+object masks, semantic inventory, or reference CAD. Factory intrinsics and raw
+sensor depth are available. The original photos are already acquired; acquisition
+is outside this run's cost. All segmentation, pose estimation, reconstruction,
+Blender construction and review in this run count toward modeling cost.
+First inspect_view for the source photos. Every unsegmented_view_id has only an
+invalid placeholder mask: use revise_capture_mask with your own RGB seeds for
+each image (1 to 3 positive points, 0 to 5 negative points), inspect the returned
+mask, and remove clear background/robot leakage.
+Then reconstruct to obtain measured geometry/scale with observation-estimated
+poses. Inspect it as uncertain measurement evidence, not a finished part model.
+Use build_parts to write Blender Python that constructs meaningful named mesh
+objects in this same metric frame. measurement_objects supplies temporary meshes
+for fitting dimensions and locating visible surfaces; these references are removed
+before export. Do not remove reference objects yourself. Create your actual part
+geometry, assign materials and label unsupported completion as inferred. Use
+whole visible functional units, not disconnected scraps or hidden manufacturing
+splits. Do not create a new object merely to duplicate the whole reference mesh.
+Do not assign semantic names to arbitrary PCA/k-means spatial clusters: proximity
+does not establish part identity. Locate each intended unit in source photos and
+check its boundaries across views. group_components can project your explicitly
+selected photo regions onto the measured surface before you author or fit parts.
+Review that projection; it can still be incomplete or mix adjacent structures.
+Blender is a construction tool here. No unrelated edits are required for their
+own sake. edit_asset may repair your generated parts when observations warrant it.
+After construction inspect_asset and inspect_components for all names in batches
+of at most four; inspect original views as needed. Compare candidates when
+requested. Geometry quality and meaningful part structure are separate criteria;
+neither export success nor a name establishes correctness. If the authored asset
+is worse, retain the better supported asset and report the part-modeling failure.
+No shell, file reads, network, GT, additional photos or supplied poses. Tool schemas
+are already installed. Await tools; display returned images before judging them.
+Keep reasoning concise. record_review and finish with explicit unresolved defects;
+incomplete=true is allowed. Completion is not independent quality acceptance.
 """
 
 FIXED_RECONSTRUCTION_PROMPT = """You are Codex performing a fixed-observation reconstruction comparison.

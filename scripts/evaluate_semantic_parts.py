@@ -16,6 +16,7 @@ from policy.agent_gateway import AgentConfig
 from runtime.request_budget import RequestReservation
 from runtime.response_protocol import normalize_response
 from runtime.response_stream import terminal_response
+from part_group_identity import review_scene_identities
 
 
 def obj(fields):
@@ -28,6 +29,7 @@ STRINGS = {'type': 'array', 'items': TEXT}
 
 def summarize_targets(inventory, review, edit_audit):
     if 'units' in inventory:return summarize_units(inventory,review,edit_audit)
+    review, identity_map = review_scene_identities(review, edit_audit)
     ids = [t['id'] for t in inventory['targets']]
     returned = [r['target_id'] for r in review['targets']]
     if len(ids) != len(set(ids)) or sorted(returned) != sorted(ids):
@@ -52,10 +54,12 @@ def summarize_targets(inventory, review, edit_audit):
             editable.append(r['target_id'])
     return dict(required_targets=len(required), supported_required_targets=supported,
                 correct_target_with_four_individual_edit_probes=editable,
-                shared_required_target_groups={name: n for name, n in uses.items() if n > 1})
+                shared_required_target_groups={name: n for name, n in uses.items() if n > 1},
+                review_to_scene_groups=identity_map)
 
 
 def summarize_units(inventory,review,edit_audit):
+    review, identity_map = review_scene_identities(review, edit_audit)
     targets={t['id'] for t in inventory['targets']};returned=[r['target_id'] for r in review['targets']]
     if len(targets)!=len(inventory['targets']) or sorted(returned)!=sorted(targets):raise ValueError('Invalid target identities')
     units=inventory['units'];ids=[u['id'] for u in units]
@@ -86,6 +90,7 @@ def summarize_units(inventory,review,edit_audit):
                 editable.append(unit);break
     return dict(required_semantic_units=sum(u['required'] for u in units),supported_required_units=sorted(set(supported)),
         correct_unit_with_four_individual_edit_probes=editable,shared_cross_unit_groups={g:sorted(u) for g,u in ownership.items() if len(u)>1},
+        review_to_scene_groups=identity_map,
         denominator='semantic units with photo-only frozen alternative decompositions; not comparable to v1 required target counts')
 
 
@@ -138,6 +143,11 @@ def main():
     p.add_argument('--views',type=int,nargs='+',help='Optional source view IDs; defaults to up to eight available views, or the saved inventory images')
     a = p.parse_args()
     a.output.mkdir(exist_ok=True, parents=True)
+    # Fail before any paid inventory/review request when its deterministic
+    # prerequisite was omitted by a caller. Inventory-only intentionally has
+    # no prediction yet and must remain independent of reconstruction output.
+    if not a.inventory_only and not (a.partition/'edit_audit.json').is_file():
+        raise ValueError('Run blender_audit_part_edits.py before semantic review; missing edit_audit.json')
     from harness.authentication import authentication_mode,harness_config
     cfg = harness_config(authentication_mode())
     available=[v['id'] for v in json.loads((a.inputs/'cameras.json').read_text())['views']]
@@ -212,21 +222,28 @@ def main():
         raise ValueError('Detail review requires a crop for every component')
     keys=('review_image','detail_review_image') if a.include_detail else ('review_image',)
     images = photos + [a.review_packet / r[key] for r in packet['parts'] for key in keys]
-    layout=('Each evidence sheet shows four independently framed turntable views of the actual EXPORTED candidate. '
+    layout=(f"Each evidence sheet shows {packet.get('view_count',4)} independently framed turntable views of the actual EXPORTED candidate. "
         'Red is the named group and grey is the remaining candidate geometry. The source photos are supplied separately. '
         'Turntable cameras use candidate geometry only; there is NO pixel alignment, reference-shape alignment or hypothesis mask. '
         'Compare visible component shape and ownership across views, not image coordinates or displayed size. '
         if packet.get('evidence_layout')=='independent_geometry_turntable' else
         'Each evidence sheet shows acquired photo (left), generator hypothesis mask (middle), actual EXPORTED group in red '
         'and other geometry grey (right). The middle mask and proposed name are NOT ground truth. Judge the right column against the photo. ')
+    if packet.get('evidence_version')=='opposite_hemispheres_v2':
+        layout+=('The two rows show opposite hemispheres. Mesh coordinates have arbitrary orientation; the upper row need not show '
+            'the semantic top. Inspect both rows before judging an opening closed, a surface missing, or the base as a lid. ')
     review = json.loads((a.output / 'group_review.json').read_text()) if a.summarize_only else ask(a.output, 'group_review',
         'Independently review candidate A against the FROZEN photo-only semantic inventory. Method name and CAD labels '
         'are withheld. For every inventory target return exactly one verdict. ' + layout +
         'If local native-pixel crop sheets are supplied, inspect shaft/body completeness there and use the full-frame '
         'overview to detect distant leakage; display enlargement does not add measurements. '
         'A supported target needs a coherent, substantially represented region without substantial unrelated surfaces '
-        'or duplicate distant instances in its group. It need not recover invisible manufacture. Missing observed '
-        'geometry, fragmented ownership, or a wrong region must not pass just because its name matches. Separate '
+        'or duplicate distant instances in its group. It need not recover invisible manufacture. '
+        'One semantic target may be represented by several named Blender groups: return their complete set in predicted_groups and judge their combined visible geometry and ownership. '
+        'Group count alone is not a defect: several surfaces or material regions may jointly form one semantic unit. '
+        'Reject a group set if its combined geometry is missing, wrong, or includes unrelated regions; do not reject only because the target spans multiple groups. '
+        'Joint editability is checked separately by actual operations on the returned set, and unrelated targets may not share groups. '
+        'Missing observed geometry, fragmented ownership, or a wrong region must not pass just because its name matches. Separate '
         'insufficient photographic evidence from visible reconstruction defects. Check complementary views. '
         'Do not judge 2mm CAD accuracy from images. These photos use estimated camera poses, so explain uncertainty. '
         'Do not assume a successful edit command proves identity. If the inventory declares units with alternative options, '
@@ -237,7 +254,9 @@ def main():
     counts = summarize_targets(inventory, review, edit_audit)
     result = dict(protocol_sha256=hashlib.sha256(protocol_path.read_bytes()).hexdigest(),
                   inventory_sha256=hashlib.sha256(inventory_path.read_bytes()).hexdigest(),
-                  prediction_sha256=packet['source_mesh_sha256'], model=cfg.model, reasoning_effort=cfg.reasoning_effort,
+                  prediction_sha256=packet['source_mesh_sha256'], evidence_version=packet.get('evidence_version','legacy'),
+                  evidence_manifest_sha256=hashlib.sha256((a.review_packet/'manifest.json').read_bytes()).hexdigest(),
+                  model=cfg.model, reasoning_effort=cfg.reasoning_effort,
                   inventory_created_without_prediction=True, human_reviewed=False, GT_used=False,
                   evidence_layout=packet.get('evidence_layout','source_aligned_photo_mask_group'),
                   review_evidence=('overview_and_native_crops' if any('_detail.' in r['path'] for r in json.loads((a.output/'group_review_inputs.json').read_text())['images']) else 'overview'),

@@ -1,5 +1,9 @@
 # Project requirements
 
+## GitHub publication scope
+
+The user explicitly requires source-only updates, matching the previous code export. Include source code, scripts, prompts, configuration templates and necessary usage documentation. Do not upload manuscripts, PDFs, LaTeX, result tables, figures, scores, cost ledgers, experiment reports, frozen experiment bundles, logs, datasets, model weights or project test suites. Keep those materials in the research workspace. A request to update GitHub does not authorize publishing research documents or results.
+
 - Paper files are user-controlled. Do not rewrite manuscript prose, methods,
   figures or structure while progressing experiments. The 2026-11-17 request
   authorizes reverting this conversation's paper edits and filling only the

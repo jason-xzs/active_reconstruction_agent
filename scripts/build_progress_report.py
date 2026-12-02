@@ -59,12 +59,22 @@ def main():
     datasets=[load(f) for f in files];t1,t2,t3,t4=datasets
     sources={str(DATA/f):hashlib.sha256((DATA/f).read_bytes()).hexdigest() for f in files}
     current=ROOT/'experiments/uncalibrated_loop_v13/viga_current.csv'
+    latest=ROOT/'experiments/uncalibrated_loop_v15/current_account_rows.csv'
+    if (ROOT/'experiments/uncalibrated_loop_v16/current_account_rows.csv').exists():latest=ROOT/'experiments/uncalibrated_loop_v16/current_account_rows.csv'
+    if latest.exists():current=latest
     current_rows=list(csv.DictReader(current.open())) if current.exists() else []
     if current_rows:
         sources[str(current)]=hashlib.sha256(current.read_bytes()).hexdigest()
-        (OUT/'T1_current_VIGA.csv').write_bytes(current.read_bytes())
+        (OUT/'T1_current_account.csv').write_bytes(current.read_bytes())
     excluded_method='DA3 + overlap refinement'
     displayed_t1=[r for r in t1+current_rows if r['method']!=excluded_method]
+    native_visual=ROOT/'experiments/uncalibrated_loop_v16/bundlesdf_visual_scores/results.json'
+    if native_visual.exists():
+        sources[str(native_visual)]=hashlib.sha256(native_visual.read_bytes()).hexdigest()
+        for score in json.loads(native_visual.read_text()):
+            row=next(r for r in displayed_t1 if r['object']==score['object'] and r['method']=='BundleSDF')
+            for key in ('geometry','semantic','aesthetics'):row['visual_'+key+'_1_10']=str(score['scores_1_10'][key])
+            row['visual_protocol']='v16, same frozen P3D rubric and camera rig, one GPT-6-sol blind review'
     method_order={'DA3 + TSDF':0,'VIGA':1,'Procedura':2,'Ours':3,'BundleSDF':4,'COLMAP':5}
     displayed_t1.sort(key=lambda r:method_order[r['method']])
     # Display selection only: preserve every original measurement and failure.
@@ -75,12 +85,16 @@ def main():
     for p in (ROOT/'experiments/uncalibrated_loop_v7/sources/p3d_p3dbench_metrics_judge.py',
               ROOT/'experiments/uncalibrated_loop_v7/frozen_visual_judge/protocol.json',
               ROOT/'experiments/uncalibrated_loop_v13/report_revision/viga_difference_audit.json',
-              ROOT/'experiments/uncalibrated_loop_v13/report_tsdf_revision/initial_mesh_audit.json'):
+              ROOT/'experiments/uncalibrated_loop_v13/report_tsdf_revision/initial_mesh_audit.json',
+              ROOT/'experiments/uncalibrated_loop_v15/raw_clamp_parts_review/summary.json'):
         sources[str(p)]=hashlib.sha256(p.read_bytes()).hexdigest()
+    repair_review=ROOT/'experiments/uncalibrated_loop_v16/drill_part_turntable/review/summary.json'
+    if repair_review.exists():sources[str(repair_review)]=hashlib.sha256(repair_review.read_bytes()).hexdigest()
     (OUT/'sources.json').write_text(json.dumps(dict(files_sha256=sources,records=dict(zip(files,map(len,datasets))),
-        source_version='v12 plus completed v13 VIGA' if current_rows else 'v12',
+        source_version=str(current.relative_to(ROOT)) if current_rows else 'v12',
         T1_displayed_records=len(displayed_t1),T1_omitted_method=excluded_method,
         T1_omitted_records=sum(r['method']==excluded_method for r in t1+current_rows),
+        T3_displayed_records=len(t3)+int((ROOT/'experiments/uncalibrated_loop_v15/raw_clamp_parts_review/summary.json').exists())+int(repair_review.exists()),
         manuscript_modified=False),ensure_ascii=False,indent=2))
     for f in files:(OUT/f).write_bytes((DATA/f).read_bytes())
     pages=[r'''\documentclass[12pt,a4paper,landscape]{article}
@@ -100,20 +114,20 @@ def main():
 \newcommand{\pagetitle}[1]{{\fontsize{18}{23}\selectfont #1}\par\vspace{6pt}}
 \begin{document}
 \pagetitle{主动重建与部件编辑：实验进展}
-2026 年 11 月 18 日。独立汇报文件；原论文稿未改动。正文和表格均为 12 磅，英文 Times New Roman，中文宋体。
+2026 年 11 月 19 日。独立汇报文件；原论文稿未改动。正文和表格均为 12 磅，英文 Times New Roman，中文宋体。
 
 粗体标出同一对象、同一比较范围内的最佳已测值；按显示精度并列的数值均加粗。表 2、表 4 比较每行箭头两侧。未完成或没有记录的项目用“/”，已测得的零分仍写 0。流程未完成但已有可评测模型时，保留实际测得的数值，并在表下说明。
 
-目前有四张实验汇总表。表 1 按本次要求不再单列重叠表面校正后的 TSDF 对照；表 2--4 的原始数据分别有 8、16、10 条记录。原始实验数据均保留，不把删除展示行等同于删除实验。原论文有五个表位，其中已填数值的是重建结果表；本文件单独汇总现有证据。
+目前有四张实验汇总表。表 1 不再单列重叠表面校正后的 TSDF 对照；表 2--4 的原始数据分别有 8、16、10 条记录。原始实验数据均保留。原论文实验部分有五个表位，其中已填数值的是重建结果表；本文件单独汇总现有证据。
 
 表 1：同一批照片下的重建质量。表 2：从第一次观察到最终保留模型的变化。表 3：有意义的部件是否分对、能否单独编辑。表 4：具体修改是否有帮助。
 
-对照实验尚未全部完成。TSDF 和两个模型版本的 VIGA 均有三个对象的结果；Procedura 有三个可评测导出，但流程未完整完成；BundleSDF 三例已完成；COLMAP 三例均未生成重建。完整的同模型对照和编辑比较，以及 AURORA、AIR-Embodied 的完整适配结果仍未齐备。
+对照实验尚未全部完成。TSDF、VIGA、Procedura、BundleSDF 有三对象的可评测导出，Procedura 的未通过检查状态仍保留；COLMAP 三例均未生成重建。当前原始观测入口也已尝试三个对象，但部件构建未全部成功。完整多对象机器人任务、同模型部件对照与独立复核仍缺。AURORA 和 AIR-Embodied 尚无完整复现，公开代码不完整；不把局部模块列为完整方法结果。
 
 现有结果支持“补充观察后，保留模型的覆盖和几何指标可以改善”。固定照片下，历史 Ours 的几何结果与配准融合基本持平；部件正确数也没有普遍超过已有方法。尚不足以支持“当前系统在多个对象上稳定完成全部任务”或“我们的部件编辑普遍优于已有方法”。
 ''']
     if current_rows:
-        pages.append('当前表 1 展示 6 类方法，其中 VIGA 有 GPT-5.6-sol、GPT-6-sol 两个版本。每个对象 7 组结果，三个对象共 21 条展示记录；包含 COLMAP 的三个失败，不是 21 次成功或独立重复。未重做的视觉和部件评价不沿用旧分数。')
+        pages.append('当前表 1 展示 6 类方法，编码方法按语言模型分列。共 '+str(len(displayed_t1))+' 条记录，包含 COLMAP 的三个失败，不是成功次数或独立重复数量。各次生成的状态和输入范围在下文说明；未重做的部件评价不沿用旧分数。')
     names={'drill':'电钻','clamp':'夹具','assembly11':'组合件','mug':'杯子','cube':'方块'}
     method_names={'DA3 + TSDF':'TSDF'}
     for obj in ('drill','clamp','assembly11'):
@@ -132,17 +146,15 @@ def main():
         mark_best(rows,{2:'min',3:'max',4:'max',5:'min',6:'max',7:'max',8:'max'})
         pages.append(table(['方法','语言模型','距离 / mm ↓','F@2mm ↑','覆盖 / \% ↑','尺寸 / mm ↓','J-Geo ↑','J-Sem ↑','J-Aes ↑'],rows))
         pages.append('本对象使用 '+str(12 if obj=='assembly11' else 6)+' 张固定存档照片。粗体为本对象的最佳已测值；“无”表示方法不调用语言模型，“/”表示该项尚无结果。')
-        pages.append(r'''距离：表面的双向平均距离。F@2mm：误差在 2 mm 内的准确率与覆盖率的调和平均。覆盖：参考表面中距重建不超过 2 mm 的比例。尺寸：三个方向包围盒长度误差的绝对值均值。只作旋转、平移对齐，不缩放；参考模型只用于事后评测。
+        pages.append(r'''距离是双向平均表面误差；F@2mm 是 2 mm 内准确率与覆盖率的调和平均；覆盖是参考表面中距重建不超过 2 mm 的比例；尺寸是三个包围盒边长误差的绝对值均值。只作旋转、平移对齐，不缩放，真值只用于事后评测。
 
-TSDF：使用 DA3 估计的初始相机位姿融合深度，不做额外重叠表面校正。Ours：先校正位姿、融合深度，再由 Codex 检查和编辑。电钻、组合件的这批记录没有执行几何编辑，输出基本保留初始网格；夹具执行两次编辑。因此本表可比较整体流程与基础融合，不能单独证明 Codex 编辑的增益。
+TSDF：DA3 初始位姿加深度融合，不加额外配准。Ours / GPT-5.6-sol：历史入口预先收到已配准的网格；电钻、组合件未改几何。Ours / GPT-6-sol：从原始 RGB-D 开始，Codex 执行分割、测量重建及 Blender 部件建模。新电钻、组合件的部件候选较差，最终保留未分件网格；夹具仅 2/4 部件获得模型复核支持。
 
-VIGA：编写 Blender 代码并检查渲染。Procedura：生成 OpenSCAD 部件并细化、着色。BundleSDF：原程序处理相同稀疏 RGB-D。COLMAP：估计相机位姿和稀疏结构，本组三例均初始化失败。Procedura 完整流程未完成，表中保留其已导出模型的实测成绩。
+VIGA：Blender 代码及渲染检查。Procedura：OpenSCAD 部件、细化和着色。两者使用 RGB 照片及观测估计的尺度／位姿摘要；其他重建方法使用 RGB-D。BundleSDF 使用相同稀疏照片，尚非连续视频协议；COLMAP 三例初始化失败。各次停止原因保留，有导出不等于通过检查。
 
-视觉评分采用 \href{https://github.com/SpatiaOS/P3D-Bench/blob/983866fcbba8a275c0b8731418ef4579e6858aff/p3dbench/metrics/judge.py}{P3D-Bench 的评分标准}，原始范围均为 1--10 分：J-Geo（Geometric Shape Similarity，几何形状相似度）比较轮廓、比例和特征位置；J-Sem（Semantic Similarity，语义相似度）比较物体类别及功能，不是部件正确率；J-Aes（Aesthetics \& Detail，美学与细节）评价模型自身的细节、表面和合理性，不要求具体几何与参考完全相同。J-Sem 低于 4 时，J-Aes 最高为 3。
+视觉列采用 \href{https://github.com/SpatiaOS/P3D-Bench/blob/983866fcbba8a275c0b8731418ef4579e6858aff/p3dbench/metrics/judge.py}{P3D-Bench 评分标准}，范围 1--10：J-Geo（Geometric Shape Similarity）检查形状、比例和位置；J-Sem（Semantic Similarity）检查类别及功能，不是部件正确率；J-Aes（Aesthetics \& Detail）检查细节和表面质量。GPT-6-sol 在固定相机下作一次灰色渲染盲评，因此不测颜色还原，也不是原论文分数。
 
-本地评价由 GPT-6-sol 对同视角的预测／参考灰色渲染作一次盲评；评分模型和相机设置与原基准不同，不能称为原论文结果。灰色渲染不评价颜色还原。BundleSDF 和 GPT-6-sol 生成的 VIGA 尚未完成这三项评分。
-
-两组 VIGA 不是仅换模型：GPT-5.6-sol 使用 API、4 轮建模；GPT-6-sol 使用账号 CLI、3 轮，并增加了初始空场景说明。上游版本、生成／检查系统提示词和首轮函数定义相同，推理强度均为 medium。分数差异不能只归因于模型。
+以上是开发结果，不是统一最终协议。VIGA 的 GPT-5.6-sol 版本用 API、4 轮，GPT-6-sol 版本用账号、3 轮并增加空场景说明；Ours 两版本入口也不同。不能把分数差仅归因于模型。照片来自静态虚拟相机，未在本轮重跑机器人采集。
 ''')
     pages.append(r'\newpage\pagetitle{表 2　增加观察前后的模型质量}')
     rows=[]
@@ -178,13 +190,23 @@ VIGA：编写 Blender 代码并检查渲染。Procedura：生成 OpenSCAD 部件
         for r in t3:
             if r['object']==obj:rows.append([names[obj],r['method'],r['generator_model'].replace('gpt-','GPT-'),*variants[r['variant']],
                 f'{r["supported_units"]}/{r["required_units"]}',f'{r["correct_units_with_four_edits"]}/{r["required_units"]}'])
+    current_parts=ROOT/'experiments/uncalibrated_loop_v15/raw_clamp_parts_review/summary.json'
+    if current_parts.exists():
+        result=json.loads(current_parts.read_text());n=result['required_semantic_units']
+        rows.append(['夹具','Ours','GPT-6-sol','Blender 部件程序','1',
+            f'{len(result["supported_required_units"])}/{n}',
+            f'{len(result["correct_unit_with_four_individual_edit_probes"])}/{n}'])
+    repair_parts=ROOT/'experiments/uncalibrated_loop_v16/drill_part_turntable/review/summary.json'
+    if repair_parts.exists():
+        result=json.loads(repair_parts.read_text());n=result['required_semantic_units']
+        rows.append(['电钻','Ours','GPT-6-sol','照片区域修复','1',
+            f'{len(result["supported_required_units"])}/{n}',
+            f'{len(result["correct_unit_with_four_individual_edit_probes"])}/{n}'])
     mark_best(rows,{5:'max',6:'max'},group_column=0)
     pages.append(table(['对象','方法','语言模型','分组方式','体素 / mm','正确部件数','四种编辑均通过'],rows))
-    pages.append(r'''原来的“条件”混在一起写了分组方式、融合精度和运行状态，现拆开列出。SAM 掩码：模型给提示点，由 SAM 划区域；直接绘制轮廓：直接执行 Codex 给出的区域边界；补标已有视角：补充原照片中漏标的部件区域；排除相邻部件：明确扣除不属于目标部件的区域。体素 0.5 mm 比 1 mm 融合得更细；代码生成的部件不使用此参数。
+    pages.append(r'''分组方式：SAM 根据提示点划区域；轮廓直接执行 Codex 绘制的边界；补标补充原照片中的漏标区域；排除扣掉相邻部件。体素表示融合网格的采样尺度。先冻结照片中的可见部件清单，再用独立转台检查实际分组。四种编辑为缩放、平移、删除、换色；要求选对部件并保持其他区域不变。
 
-先只看输入照片列出部件，再检查模型是否覆盖该部件、边界及跨视角身份是否一致。一个单元允许包含多个网格。随后实际执行缩放、平移、删除、换色，并检查无关部件保持不变。“通过”要求对象选对且四项操作都成功，不是只要导出多个分组就算成功。
-
-粗体为同一对象各行的最高已测值，并列均加粗。0/4 表示已经检查、没有部件通过，不能写成尚未评测的“/”。Procedura 评价使用完整流程未完成时保留的网格。每个候选只有一次模型复核，尚无独立人工复核；编辑由统一 Blender 程序执行，并非原生代理编辑能力比较。VIGA 此表只含 GPT-5.6-sol 生成的资产。
+粗体为同一对象的最佳已测值。0/4 是已测零分，“/”才表示未测。共 18 条开发记录，最后两行是原始输入夹具和电钻后续修复；电钻修复从已测网格继续，不是新的完整原始输入试验，且未超过历史 4/7。每个候选在统一转台下作一次模型复核，尚无人工作独立复核。编辑由统一 Blender 程序执行；当前模型 VIGA、Procedura 的部件与原生编辑比较仍缺。
 ''')
     pages.append(r'\newpage\pagetitle{表 4　具体修改的对照}')
     pairs=[('assembly11','region_execution','SAM','explicit_regions','SAM → 轮廓'),
@@ -210,15 +232,17 @@ VIGA：编写 Blender 代码并检查渲染。Procedura：生成 OpenSCAD 部件
     pages.append(r'''\newpage\pagetitle{剩余问题、原因与处理}
 1. 整个机器人任务还不够稳定。电钻、杯子有未完成记录，夹具中断；杯子的右腕照片未能进入最终融合。原因包括遮挡、目标被裁切、视角间缺少可配准的共同表面。已修正照片保存、版本检查和取景反馈；接下来需要在最新版本中完成“看反馈、调整取景、再拍、再融合”的整轮多对象验证。
 
-2. 部件没有分完整。电钻当前 4/7，夹具 0/4，组合件最佳候选 3/5。已定位旧提示限制使用视角、漏标已有表面；补标后电钻增加两个通过单元。夹具仍有两根臂的表面混在一起、接触垫和转轴不完整。下一步要检查深度有效性和跨照片对应，修复实测曲面及部件归属；继续在相同照片上反复改名称不能补出缺失表面。
+2. 部件没有稳定建好。表 3 的 4/7、0/4、3/5 是历史候选，不是当前原始观测入口的成绩。新入口夹具为 2/4；电钻按空间聚类取部件名，发生串组；组合件生成的部件位置错误，两者都撤回。程序已区分“结束调用”和“交付部件”，并补充从原图定位边界、再检查三维对应的工作规则。规则修改不能代替后续实际验证，缺失表面也不能靠命名补齐。
 
-3. 对照条件还未统一。历史 VIGA、Procedura 使用旧生成模型，当前分组用新模型；原生编辑代理也尚未在相同指令下比较。旧基线入口依赖已经无额度的 API。此次已增加 VIGA 的账号工具决策接入，并用冻结照片完成三个对象的实际建模和几何评测；详细结果见下一页。Procedura 的账号接入和完整着色流程仍需补齐。
+3. 对照范围还需要扩大。当前账号 VIGA、Procedura 已按三对象执行，保留各自失败和停止原因；它们是本地多图输入集成，不是各论文完整原始协议。BundleSDF 还需要连续 RGB-D 序列比较，COLMAP 的三次稀疏图输入初始化失败也需在适合的采集条件下复查。各方法对同一编辑指令的完整对照仍缺。
 
 4. 评价证据还需补全。现有部件复核来自单次模型判断；不同方法缺少齐全的外观分数、重复实验及独立标注。补齐人工或另一独立标注者核对、多个初始条件和结果波动，并记录失败和用量。不能只报告有利数值，也不能把灰色渲染的美观分数当作颜色质量。
 
 论文所缺的不是再造一个复杂公式，而是用同一版系统、同一套可解释评价，把主动重建和有意义的局部编辑这两个已确定目标验证完整。真机实验另行安排。
 ''')
     update=ROOT/'experiments/uncalibrated_loop_v13/report_update.tex'
+    if (ROOT/'experiments/uncalibrated_loop_v15/report_update.tex').exists():update=ROOT/'experiments/uncalibrated_loop_v15/report_update.tex'
+    if (ROOT/'experiments/uncalibrated_loop_v16/report_update.tex').exists():update=ROOT/'experiments/uncalibrated_loop_v16/report_update.tex'
     if update.exists():pages.append(update.read_text().replace('新旧 VIGA 分开列出','VIGA 按语言模型分开列出')
         .replace('新 VIGA','GPT-6-sol 生成的 VIGA'))
     pages.append(r'\end{document}')

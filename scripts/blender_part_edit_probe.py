@@ -7,6 +7,8 @@ import argparse,json,hashlib,sys
 from pathlib import Path
 import bpy,numpy as np
 from mathutils import Vector
+sys.path.insert(0,str(Path(__file__).parent))
+from blender_world_scale import world_axis_scale
 
 
 def state(objects):
@@ -32,10 +34,8 @@ def main():
     target=matches[0]
     if before[target.name]['bounds'] is None or not before[target.name]['faces']:
         raise ValueError('Named part has no editable surface')
-    bounds=np.array(before[target.name]['bounds']);center=bounds.mean(0);inv=target.matrix_world.inverted()
-    for vertex in target.data.vertices:
-        point=target.matrix_world@vertex.co;point.x=center[0]+a.x_factor*(point.x-center[0]);vertex.co=inv@point
-    target.data.update();bpy.context.view_layer.update();after=state(objects)
+    bounds=np.array(before[target.name]['bounds']);center=bounds.mean(0)
+    world_axis_scale([target],0,center,a.x_factor);after=state(objects)
     unchanged=[n for n in before if n!=target.name and before[n]==after[n]]
     assert len(unchanged)==len(objects)-1 and before.keys()==after.keys()
     actual=np.array(after[target.name]['bounds']);ratio=(actual[1,0]-actual[0,0])/(bounds[1,0]-bounds[0,0])

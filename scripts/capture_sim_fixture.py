@@ -38,7 +38,21 @@ def main():
     sim=base.sim_utils.SimulationContext(base.sim_utils.SimulationCfg(use_fabric=False,dt=1/120,render_interval=8,device='cpu'))
     from isaacsim.core.simulation_manager import SimulationManager
     SimulationManager.enable_fabric(False)
-    scene=base.InteractiveScene(cfg);sim.reset();scene.reset();camera=scene['top_camera'];step=0
+    scene=base.InteractiveScene(cfg)
+    # Isaac Sim 5.1 can deadlock in reset/play when an imported material is
+    # compiled by the asynchronous renderer. Set this per process, without
+    # modifying the shared Kit user settings or another running simulation.
+    import carb
+    settings=carb.settings.get_settings()
+    previous={key:settings.get(key) for key in ('/app/asyncRendering','/app/asyncRenderingLowLatency')}
+    for key in previous:settings.set(key,False)
+    (out/'renderer_initialization.json').write_text(json.dumps(dict(
+        previous_settings=previous,requested_async_rendering=False,
+        reason='Isaac Sim 5.1 material/reset synchronization workaround',
+        source='https://forums.developer.nvidia.com/t/isaacsim-5-1-hangs-with-external-mdl-material-loading-plus-full-experience-file/349513'),indent=2))
+    print('Fixture scene created; resetting physics with synchronous rendering.',flush=True)
+    sim.reset();scene.reset();camera=scene['top_camera'];step=0
+    print('Fixture physics reset completed.',flush=True)
     evaluation=SimulationEvaluation(scene['object'],out,'teddy',1.,base.custom_asset['reference_mesh'])
     def advance(n):
         nonlocal step

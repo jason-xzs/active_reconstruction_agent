@@ -1,15 +1,19 @@
 """SAM2 masks from agent-selected RGB pixels, with no pose or geometry lookup."""
 from _bootstrap import ROOT
 from project_paths import WORKSPACE
-import argparse,json,sys
+import argparse,json,os,sys
 from pathlib import Path
 import numpy as np
 from PIL import Image
 
 
 def main():
-    p=argparse.ArgumentParser();p.add_argument('--request',type=Path,required=True);p.add_argument('--device',default='cuda:3')
+    p=argparse.ArgumentParser();p.add_argument('--request',type=Path,required=True);p.add_argument('--device',default=os.getenv('PERCEPTION_DEVICE','cuda:3'))
     a=p.parse_args();request=json.loads(a.request.read_text())
+    from sensing.pixel_prompts import validate_capture_prompt
+    for record in request['views']:
+        with Image.open(record['rgb']) as image:
+            validate_capture_prompt(record['prompt'],image.width,image.height)
     cfg=json.loads((ROOT/'configs/perception_models.json').read_text());sys.path.insert(0,cfg['sam2_root'])
     import torch
     from sam2.build_sam import build_sam2
@@ -32,12 +36,16 @@ def main():
             masks,scores,_=predictor.predict(point_coords=xy/1000*[w,h],point_labels=labels,
                 box=box/1000*[w,h,w,h],multimask_output=True)
             mask=masks[int(np.argmax(scores))].astype(bool)
-            depth=np.load(r['depth_npy']);mask&=np.isfinite(depth)&(depth>.02)&(depth<4)
+            sam_pixels=int(mask.sum())
+            depth=np.load(r['depth_npy']);valid_depth=np.isfinite(depth)&(depth>.02)&(depth<4)
+            depth_rejected_pixels=int((mask&~valid_depth).sum());mask&=valid_depth
             if mask.sum()<100:raise ValueError('Insufficient visible target pixels; revise image prompt or viewpoint')
             np.save(r['mask_npy'],mask)
             Image.fromarray(np.where(mask[...,None],rgb,255)).save(Path(r['mask_npy']).with_suffix('.png'))
             results.append(dict(id=r['id'],mask_pixels=int(mask.sum()),SAM_score=float(np.max(scores)),
-                mask_source='agent_RGB_prompts_SAM2',camera_extrinsics_used=False,GT_used=False))
+                SAM_pixels=sam_pixels,depth_rejected_pixels=depth_rejected_pixels,
+                diagnostic_note='Depth rejection counts only pixels removed by this validity filter. A zero count means this operation did not remove pixels for invalid depth; it does not certify full-object coverage.',
+                mask_source='agent_RGB_prompts_SAM2',device=str(a.device),camera_extrinsics_used=False,GT_used=False))
     a.request.with_name(a.request.stem+'_result.json').write_text(json.dumps(results,indent=2));print(json.dumps(results))
 
 

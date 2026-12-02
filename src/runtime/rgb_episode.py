@@ -12,6 +12,7 @@ from isaaclab.managers import SceneEntityCfg
 from motion.dual_arm_safety import DualArmSafety
 from motion.wrist_camera import matrix_from_wxyz
 from harness.rgb_control import robot_state
+from motion.joint_execution import next_joint_target, command_path_rejection
 
 
 def run_rgb_episode(sim, scene, agent, args, out, evaluation):
@@ -91,12 +92,17 @@ def run_rgb_episode(sim, scene, agent, args, out, evaluation):
         for _ in range(count):
             if step>=args.max_steps:raise RuntimeError('physics_step_limit')
             if goal is not None:
-                delta=torch.as_tensor(goal,device=sim.device,dtype=commands[index].dtype).reshape(1,7)-commands[index]
-                scale=min(1.,args.max_joint_step/max(float(delta.abs().max()),1e-9))
-                commands[index]=commands[index]+delta*scale
-            actual=safety.check(*joint_values())
+                destination=torch.as_tensor(goal,device=sim.device,dtype=commands[index].dtype).reshape(1,7)
+                commands[index]=next_joint_target(commands[index],destination,args.max_joint_step)
+            measured=joint_values();actual=safety.check(*measured)
             target=safety.check(*[q[0].cpu().numpy() for q in commands])
-            if not safe(actual) or not safe(target):raise RuntimeError('robot_clearance_stop')
+            if not safe(actual) or not safe(target):
+                error=RuntimeError('robot_clearance_stop')
+                error.clearance_diagnostic=dict(physics_step=step,task_stage=stage,
+                    actual_check=actual,command_check=target,
+                    actual_joints=[q.tolist() for q in measured],
+                    commanded_joints=[q[0].cpu().tolist() for q in commands])
+                raise error
             for i,(r,e) in enumerate(zip(robots,entities)):
                 r.set_joint_position_target(commands[i],joint_ids=e.joint_ids)
                 r.set_joint_position_target(torch.tensor([[openings[i]/2]*2],device=sim.device),joint_ids=fingers[i])
@@ -267,6 +273,16 @@ def run_rgb_episode(sim, scene, agent, args, out, evaluation):
                                 from motion.path_rejection_feedback import explain
                                 path_rejections.append(explain(check,alpha,action['arm']))
                                 return False
+                        rejected=command_path_rejection(safety.check,safe,
+                            [v[0].cpu().numpy() for v in commands],index,candidate,args.max_joint_step)
+                        if rejected:
+                            from motion.path_rejection_feedback import explain
+                            detail=explain(rejected['check'],
+                                rejected['command_step']/max(1,rejected['planned_command_steps']),action['arm'])
+                            detail.update(path_scope='actual_discrete_joint_commands',
+                                command_step=rejected['command_step'])
+                            path_rejections.append(detail)
+                            return False
                         return True
                     goal=safety.ik.solve_hand(q[index],position,rotation,*roots[index],accept_solution=checked_path)
                     from motion.joint_execution import joint_motion_steps
@@ -308,6 +324,7 @@ def run_rgb_episode(sim, scene, agent, args, out, evaluation):
     except Exception as exc:
         stop=getattr(exc,'stop_reason',None) or type(exc).__name__;feedback={'reason':stop,'error_type':type(exc).__name__}
         feedback['detail']=str(exc)[:400]
+        if hasattr(exc,'clearance_diagnostic'):feedback['clearance_diagnostic']=exc.clearance_diagnostic
     finally:
         writer.close()
     from runtime.episode_outcome import control_outcome

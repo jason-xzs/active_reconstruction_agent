@@ -31,14 +31,27 @@ def preflight(path=None):
                 raise ValueError('Reconstruction schema and executor disagree')
     if not verified_mask_source('agent_RGB_polygon_exclusion'):
         raise ValueError('Exact polygon tool is not recognized by reconstruction preprocessing')
+    if not verified_mask_source('agent_RGB_camera_Z_interval'):
+        raise ValueError('Saved-depth mask tool is not recognized by reconstruction preprocessing')
+    if not verified_mask_source('agent_RGB_depth_plane'):
+        raise ValueError('Background plane mask tool is not recognized by reconstruction preprocessing')
     if verified_mask_source('simulator_semantic_id'):
         raise ValueError('Privileged segmentation must not satisfy pose-free preprocessing')
+    if any(r['id']=='compare_joint_registration_candidate' for r in data['rules']):
+        for name in ('scripts/refine_unknown_pose_graph.py','src/harness/registration_candidate.py'):
+            if not (ROOT/name).is_file():raise ValueError('Missing joint-registration executor: '+name)
     return dict(version=data['version'],sha256=digest,rule_ids=[r['id'] for r in data['rules']],
                 schema_executor_and_input_contract_checked=True,model_requests=0)
 
 
-def context(purpose,task_stage=None,path=None):
+def context(purpose,task_stage=None,path=None,construction_mode=None):
     data,digest=load_workflows(path)
+    rules=[r for r in data['rules'] if r['purpose']==purpose]
+    if construction_mode=='program':
+        # Do not silently instruct this comparison to obtain or split a TSDF.
+        rules=[r for r in rules if r['id'] in ('prioritize_geometry_and_editable_structure',
+            'inspect_actual_mask_then_exact_exclusion','inspect_camera_depth_before_background_filter')]
     return dict(version=data['version'],sha256=digest,
+        construction_mode=construction_mode or 'measured_reference',
         scope='Default operating procedures, shared across objects/models. They do not establish independent asset quality.',
-        rules=[dict(id=r['id'],instruction=r['instruction']) for r in data['rules'] if r['purpose']==purpose])
+        rules=[dict(id=r['id'],instruction=r['instruction']) for r in rules])

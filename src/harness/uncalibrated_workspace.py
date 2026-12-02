@@ -8,13 +8,14 @@ BLENDER='/share/personal/xiangzishang/omnisugar/software/blender-4.5.3-linux-x64
 
 
 class UncalibratedWorkspace:
-    tool_names={'capture_views','revise_capture_mask','inspect_capture_mask','exclude_capture_region','reconstruct','inspect_asset','compare_asset_versions','restore_asset_version','inspect_view','inspect_components','group_components','edit_asset','record_review','finish'}
+    tool_names={'capture_views','revise_capture_mask','inspect_capture_mask','exclude_capture_region','inspect_capture_depth','filter_capture_depth','exclude_background_plane','inspect_correspondence','reconstruct','build_parts','inspect_asset','compare_asset_versions','restore_asset_version','inspect_view','inspect_components','group_components','edit_asset','record_review','finish'}
 
     def __init__(self,output,capture,limit=12,max_versions=4,fixed_input=False):
         self.output=Path(output);self.capture=capture;self.limit=min(limit,12);self.max_versions=max_versions
         self.records=[];self.latest=None;self.versions=0;self.inspected=None;self.last_review=None
         self.reviews=[];self.build_fingerprints=set();self.corrective_rounds=0
-        self.capture_attempts=0;self.mask_inspections={}
+        self.capture_attempts=0;self.mask_inspections={};self.depth_inspections={}
+        self.mask_attempt_limit=12
         self.pending_candidate_comparison=None
         self.fixed_input=fixed_input
         self.root=self.output/'unknown_workspace';self.root.mkdir(exist_ok=True)
@@ -42,12 +43,15 @@ class UncalibratedWorkspace:
     def status(self):
         from sensing.uncalibrated_input import reconstruction_camera_counts
         counts=reconstruction_camera_counts(self.records)
+        from sensing.uncalibrated_input import verified_mask_source
         return dict(capture_count=len(self.records),capture_limit=self.limit,asset_versions=self.versions,asset_version_limit=self.max_versions,
             quality_status='unresolved' if self.last_review and self.last_review.get('defects') else 'not_independently_assessed',
             asset_uses_latest_inputs=self.inputs_current(),
             asset_available=self.latest is not None,corrective_rounds=self.corrective_rounds,last_review=self.last_review,
+            mask_attempt_limit=self.mask_attempt_limit,
             previous_review_pending_recheck=self.reviews[-1] if self.reviews and self.last_review is None else None,
-            captured_sensor_views=counts,missing_required_camera_measurements=[] if self.fixed_input else [name for name,n in counts.items() if n==0])
+            captured_sensor_views=counts,unsegmented_view_ids=[r.get('id') for r in self.records if not verified_mask_source(r.get('mask_source'))],
+            missing_required_camera_measurements=[] if self.fixed_input else [name for name,n in counts.items() if n==0])
 
     def inputs_current(self):
         source=self.root/'inputs.json'
@@ -124,9 +128,12 @@ class UncalibratedWorkspace:
             if packet['source_mesh_sha256']!=hashlib.sha256((self.latest/'mesh.obj').read_bytes()).hexdigest():
                 raise ValueError('Component review packet is stale after an edit; regenerate grouping evidence')
             requested=args['component_names'];rows=[r for r in packet['parts'] if r['name'] in requested]
-            if len(rows)!=len(requested) or not 1<=len(rows)<=4:raise ValueError('Choose one to four unique exported component names')
-            return dict(parts=rows,unresolved_surface_area_fraction=packet['unresolved_surface_area_fraction'],
-                instruction='For each component images are full-frame overview followed by local native-pixel crop when available. Compare source photo, hypothesis mask and actual exported red group. The mask/name is not truth. Use overview for distant leakage and local crop for shaft/body coverage. Display resizing adds no measured detail. Coordinates for new seeds come only from inspect_view, not this sheet.',
+            if len(rows)!=len(requested) or not 1<=len(rows)<=4:
+                raise ValueError('Choose one to four unique exported component names. Available: '+json.dumps([r['name'] for r in packet['parts']]))
+            return dict(parts=rows,unresolved_surface_area_fraction=packet.get('unresolved_surface_area_fraction'),
+                instruction=('Red is the actual authored component, grey the other geometry, in independently framed views. Compare identity and completeness against original inspect_view photos. No image-mask assignment or independent acceptance is implied.'
+                    if packet.get('evidence_layout')=='independent_geometry_turntable' else
+                    'For each component images are full-frame overview followed by local native-pixel crop when available. Compare source photo, hypothesis mask and actual exported red group. The mask/name is not truth. Use overview for distant leakage and local crop for shaft/body coverage. Display resizing adds no measured detail. Coordinates for new seeds come only from inspect_view, not this sheet.'),
                 _images=[image_data(folder/r[key],maximum=None) for r in rows for key in ('review_image','detail_review_image') if r.get(key)])
         if name=='finish' and args.get('incomplete') is True:
             if not args.get('reason','').strip():raise ValueError('Explain the observed failure before ending incomplete')
@@ -142,6 +149,54 @@ class UncalibratedWorkspace:
             if len(matching)!=1:raise ValueError('Unknown acquired view ID')
             return dict(view_id=args['view_id'],coordinates='0..1000 in this full source image',
                 _images=[image_data(matching[0]['rgb'],maximum=None)])
+        if name=='inspect_correspondence':
+            if self.latest is None or not self.inputs_current():
+                raise ValueError('Reconstruct the current observations before inspecting estimated correspondences')
+            from harness.capture_correspondence import correspondence_review
+            folder=self.root/'correspondences';folder.mkdir(exist_ok=True)
+            serial=len(list(folder.glob('query_*.json')))+1;path=folder/f'query_{serial:03d}'
+            details=correspondence_review(self.records,self.latest/'report.json',args['view_id'],
+                args['pixel_xy_1000'],path.with_suffix('.png'))
+            details['input_manifest_sha256']=hashlib.sha256((self.root/'inputs.json').read_bytes()).hexdigest()
+            path.with_suffix('.json').write_text(json.dumps(details,indent=2))
+            return dict(**details,_images=[image_data(path.with_suffix('.png'),maximum=None)])
+        if name in ('inspect_capture_depth','filter_capture_depth','exclude_background_plane'):
+            from harness.capture_depth import inspect_depth,filter_depth,evidence_identity,exclude_background_plane
+            from sensing.uncalibrated_input import verified_mask_source
+            import numpy as np
+            matching=[r for r in self.records if r['id']==args['view_id']]
+            if len(matching)!=1:raise ValueError('Unknown acquired view ID')
+            record=matching[0];folder=self.root/'depth_mask_edits';folder.mkdir(exist_ok=True)
+            if name in ('filter_capture_depth','exclude_background_plane'):
+                if not verified_mask_source(record.get('mask_source')):
+                    raise ValueError('Segment the object from RGB before filtering its retained depth')
+                if self.depth_inspections.get(record['id'])!=evidence_identity(record):
+                    raise ValueError('Inspect the current capture depth before choosing a depth interval')
+                if not args['reason'].strip():raise ValueError('Identify observed background and justify the chosen depth interval')
+                previous=record['mask_npy'];before=evidence_identity(record)
+                plane=None
+                if name=='filter_capture_depth':mask,removed=filter_depth(record,args['near_m'],args['far_m'],args.get('polygon_xy_1000'))
+                else:
+                    mask,plane=exclude_background_plane(record,args['background_points_xy_1000'],args['tolerance_m'])
+                    removed=plane['removed_pixels']
+                serial=len(list(folder.glob('edit_*.json')))+1
+                target=folder/f'view_{record["id"]:02d}_edit_{serial:02d}.npy';np.save(target,mask)
+                evidence=dict(view_id=record['id'],operation=('subtract_agent_selected_background_plane' if plane else 'retain_agent_selected_camera_Z_interval'),
+                    near_m=args.get('near_m'),far_m=args.get('far_m'),polygon_xy_1000=args.get('polygon_xy_1000'),
+                    background_points_xy_1000=args.get('background_points_xy_1000'),plane_fit=plane,
+                    reason=args['reason'],previous_mask=previous,previous_evidence_sha256=before,
+                    new_mask=str(target),removed_pixels=removed,GT_used=False,raw_RGBD_unchanged=True)
+                (folder/f'edit_{serial:02d}.json').write_text(json.dumps(evidence,indent=2))
+                record['mask_npy']=str(target);record['mask_source']='agent_RGB_depth_plane' if plane else 'agent_RGB_camera_Z_interval'
+                (self.root/'inputs.json').write_text(json.dumps(dict(camera_extrinsics='unknown',records=self.records),indent=2))
+            review=folder/f'review_{record["id"]:02d}.png'
+            details=inspect_depth(record,review,args.get('samples_xy_1000',()))
+            self.depth_inspections[record['id']]=details['evidence_sha256']
+            result=dict(**self.status(),**details,_images=[image_data(review,maximum=None)])
+            if name in ('filter_capture_depth','exclude_background_plane'):
+                result.update(removed_pixels=removed,rebuild_required=True)
+                if plane:result['plane_fit']=plane
+            return result
         if name in ('inspect_capture_mask','exclude_capture_region'):
             from harness.capture_masks import mask_review,exclude_polygon
             import numpy as np
@@ -172,23 +227,28 @@ class UncalibratedWorkspace:
             matching=[r for r in self.records if r['id']==args['view_id']]
             if len(matching)!=1:raise ValueError('Unknown acquired view ID')
             record=matching[0]
+            from PIL import Image
+            from sensing.pixel_prompts import validate_capture_prompt
+            with Image.open(record['rgb']) as image:
+                validate_capture_prompt(args,image.width,image.height)
             folder=self.root/'mask_revisions';folder.mkdir(exist_ok=True)
             attempts=[int(p.stem.removeprefix('request_')) for p in folder.glob('request_*.json')
                       if p.stem.removeprefix('request_').isdigit()]
-            if len(attempts)>=12:raise ValueError('Mask revision limit reached; use new evidence or report unresolved segmentation')
+            if len(attempts)>=self.mask_attempt_limit:raise ValueError('Mask revision limit reached; use new evidence or report unresolved segmentation')
             number=max(attempts,default=0)+1
             prompt={k:args[k] for k in ('box_xyxy_1000','positive_points_1000','negative_points_1000')}
             replacement=dict(record,mask_npy=str(folder/f'view_{record["id"]:02d}_revision_{number:02d}_mask.npy'),prompt=prompt)
             request=folder/f'request_{number:02d}.json'
             request.write_text(json.dumps(dict(views=[replacement],previous_mask=record['mask_npy'],reason=args['reason']),indent=2))
             self.run([PYTHON,str(ROOT/'scripts/segment_unknown_views.py'),'--request',str(request)],request.with_suffix('.log'))
+            segmentation=json.loads(request.with_name(request.stem+'_result.json').read_text())[0]
             from harness.capture_masks import mask_review
             preview=folder/f'revision_{number:02d}_review.png';mask_evidence=mask_review(replacement,preview)
             record['mask_npy']=replacement['mask_npy']
             record['mask_source']='agent_RGB_prompts_SAM2'
             (self.root/'inputs.json').write_text(json.dumps(dict(camera_extrinsics='unknown',records=self.records),indent=2))
             return dict(**self.status(),view_id=record['id'],raw_photo_unchanged=True,
-                mask_evidence=mask_evidence,
+                mask_evidence=mask_evidence,segmentation_diagnostics=segmentation,
                 instruction='Inspect this revised mask. Rebuild before judging its effect on the asset. Original RGB-D and masks remain archived.',
                 _images=[image_data(preview,maximum=(1008,528))])
         if name=='group_components':
@@ -216,13 +276,16 @@ class UncalibratedWorkspace:
             if self.last_review is not None:self.corrective_rounds+=1
             self.latest=out;self.inspected=None;self.last_review=None;agent.latest_asset=out;agent.asset_rounds=self.versions
             for src,dst in [('candidate.ply','mesh.ply'),('mesh.obj','mesh.obj'),('scene.blend','scene.blend')]:shutil.copy2(out/src,self.output/dst)
+            packet=json.loads((out/'component_review/manifest.json').read_text());unassigned=packet.get('unassigned_surface')
             return dict(**self.status(),parts=json.loads((out/'components.json').read_text()),
                 component_coverage={k:v for k,v in json.loads((out/'partition.json').read_text()).items() if k in
-                    ('observed_faces','assigned_faces','unresolved_faces','unresolved_reasons','unresolved_by_view','diagnostic_note')},
+                    ('observed_faces','assigned_faces','unresolved_faces','unresolved_reasons','unresolved_by_view','diagnostic_note','component_seed_view_ids','coverage_view_ids')},
                 mask_ownership=json.loads((out/'mask_ownership.json').read_text()) if (out/'mask_ownership.json').exists() else [],
                 component_review_available=True,
-                reviewable_component_names=[r['name'] for r in json.loads((out/'component_review/manifest.json').read_text())['parts']],
-                instruction='Use inspect_components on the returned names to compare each actual exported group with its source photos, then inspect_asset. For observed but unlabeled surfaces, inspect existing views listed in component_coverage before requesting new photos or inventing geometry. Conflicting masks need ownership correction. These are editable hypotheses, not independently verified physical parts.')
+                reviewable_component_names=[r['name'] for r in packet['parts']],
+                unassigned_surface=unassigned,
+                _images=[image_data(out/'component_review'/unassigned['review_image'],maximum=None)] if unassigned and unassigned.get('review_image') else [],
+                instruction='Use inspect_components on the returned names to compare each actual exported group with its source photos, then inspect_asset. The attached red unassigned-surface diagnostic includes existing views without part masks. UnresolvedSurface is NOT background and cannot be assigned wholesale to the largest named group. Inspect source pixels and correct supported ownership; retain unresolved status where ambiguous. Conflicting masks need ownership correction. These are editable hypotheses, not independently verified physical parts.')
         if name=='capture_views':
             if self.fixed_input:raise ValueError('Fixed-input comparison cannot acquire additional observations')
             views=args['views']
@@ -238,6 +301,7 @@ class UncalibratedWorkspace:
             self.capture_attempts+=1
             request=self.root/f'capture_{self.capture_attempts:02d}.json';request.write_text(json.dumps(dict(views=rows),indent=2))
             self.run([PYTHON,str(ROOT/'scripts/segment_unknown_views.py'),'--request',str(request)],request.with_suffix('.log'))
+            segmentation=json.loads(request.with_name(request.stem+'_result.json').read_text())
             from sensing.view_novelty import repeated_target_view
             accepted=[];duplicates=[]
             for r in rows:
@@ -260,16 +324,18 @@ class UncalibratedWorkspace:
                 quality.append(dict(view_id=r['id'],**capture_framing(np.load(r['mask_npy']))))
             return dict(**self.status(),new_view_ids=[r['id'] for r in accepted],duplicate_views_not_counted=duplicates,
                 acquisition_protocol=agent.acquisition_provider() if getattr(agent,'acquisition_provider',None) else None,
-                image_quality=quality,
+                image_quality=quality,segmentation_diagnostics=segmentation,
                 source='agent-selected RGB masks + raw RGB-D; no poses supplied',
                 instruction='A new timestamp is not a new target view. Move the observing wrist or expose a different object side if duplicate evidence was rejected.',
                 _images=self.capture_mask_images(rows))
-        if name in ('reconstruct','edit_asset'):
+        if name in ('reconstruct','edit_asset','build_parts'):
             if self.versions>=self.max_versions:raise ValueError('Asset version limit reached; inspect and report remaining defects')
             previous=self.latest;out=self.root/f'asset_{self.versions:02d}'
             fingerprint=None;comparison_base=previous
             if name=='reconstruct':
                 if len(self.records)<2:raise ValueError('Acquire at least two views before reconstruction')
+                pending=[r.get('id') for r in self.records if r.get('mask_source')=='pending_agent_segmentation']
+                if pending:raise ValueError('Segment raw views with revise_capture_mask before reconstruction: '+str(pending))
                 source=self.root/'inputs.json'
                 from harness.pose_reuse import reconstruction_key
                 from geometry.fusion_resolution import fusion_parameters
@@ -287,7 +353,12 @@ class UncalibratedWorkspace:
                         '--sdf-trunc-m',str(parameters['sdf_trunc_m']),
                         '--refine-measured-overlap','--device',os.getenv('PERCEPTION_DEVICE','cuda:2')],self.root/f'build_{self.versions:02d}.log')
                 report=json.loads((out/'report.json').read_text())
-                if not reuse and len(report['fused_view_ids'])<.6*len(self.records):
+                joint=None
+                if not reuse:
+                    from harness.registration_candidate import joint_candidate
+                    joint=joint_candidate(self,out,source,previous)
+                    if joint is not None:comparison_base=out;out=joint
+                if not reuse and joint is None and len(report['fused_view_ids'])<.6*len(self.records):
                     recovery=out.with_name(out.name+'_pose_recovery')
                     self.run([PYTHON,str(ROOT/'scripts/repair_unknown_registration.py'),'--source',str(out),
                         '--output',str(recovery)],self.root/f'registration_{self.versions:02d}.log')
@@ -304,16 +375,30 @@ class UncalibratedWorkspace:
                         comparison_base=out;out=recovery
                 command=[BLENDER,'--background','--factory-startup','--threads','4','--python',str(ROOT/'scripts/blender_unknown_asset.py'),'--','--directory',str(out)]
             else:
-                if previous is None:raise ValueError('Build before editing')
+                if previous is None:raise ValueError('Call reconstruct for a measurement reference before building or editing parts')
                 from policy.viga_adapter import validate_scene_code
                 validate_scene_code(args['code']);out.mkdir();self.versions+=1
                 for f in previous.iterdir():
                     if f.name in ('report.json','processed_depths.npz') or f.name.startswith('input_'):shutil.copy2(f,out/f.name)
-                code=out/'edit.py';code.write_text(args['code'])
+                code=out/('build_parts.py' if name=='build_parts' else 'edit.py');code.write_text(args['code'])
                 command=[BLENDER,'--background','--factory-startup','--threads','4','--python',str(ROOT/'scripts/blender_unknown_asset.py'),
                     '--','--directory',str(out),'--previous',str(previous),'--code',str(code)]
+                if name=='build_parts':command.append('--author-parts')
             self.run(command,out/'blender.log')
-            if name=='edit_asset' and (previous/'proposal.json').exists():
+            authored=name=='build_parts' or (name=='edit_asset' and (previous/'construction.json').exists())
+            if authored:
+                if name=='edit_asset':
+                    origin=json.loads((previous/'construction.json').read_text())
+                    origin.update(latest_edit_sha256=hashlib.sha256(code.read_bytes()).hexdigest())
+                    # The construction diagnostic described the pre-edit export.
+                    # Its original file remains in the previous asset version.
+                    origin.pop('surface_retention',None)
+                    (out/'construction.json').write_text(json.dumps(origin,indent=2))
+                    components=json.loads((out/'components.json').read_text())
+                    (out/'partition.json').write_text(json.dumps(dict(parts=[dict(name=c['name'],description=c['name']) for c in components],GT_read=False),indent=2))
+                self.run([PYTHON,str(ROOT/'scripts/package_group_turntables.py'),'--partition',str(out),
+                    '--output',str(out/'component_review')],out/'component_review.log')
+            elif name=='edit_asset' and (previous/'proposal.json').exists():
                 # Retain the input hypotheses, never the stale rendered review.
                 # The packet is regenerated against the actual edited mesh.
                 for filename in ('proposal.json','partition.json'):
@@ -335,6 +420,7 @@ class UncalibratedWorkspace:
             agent.latest_asset=out;agent.asset_rounds=self.versions
             for source,target in [('candidate.ply','mesh.ply'),('mesh.obj','mesh.obj'),('scene.blend','scene.blend')]:shutil.copy2(out/source,self.output/target)
             return dict(**self.status(),comparison_required=self.pending_candidate_comparison,
+                construction_surface_retention=(json.loads((out/'construction.json').read_text()).get('surface_retention') if name=='build_parts' else None),
                 instruction='Inspect the new acquired-photo/render pairs. If comparison_required is present, compare those two completed candidates before finishing, then retain or restore the photo-supported choice.')
         if self.latest is None:raise ValueError('No reconstructed asset yet')
         fingerprint=hashlib.sha256((self.latest/'candidate.ply').read_bytes()).hexdigest()
@@ -352,6 +438,7 @@ class UncalibratedWorkspace:
                 registration_diagnostics=report['measured_overlap_refinement'],
                 registration_recovery=report.get('recovery_diagnostics',[]),
                 editable_components=json.loads((self.latest/'components.json').read_text()),
+                construction=json.loads((self.latest/'construction.json').read_text()) if (self.latest/'construction.json').exists() else None,
                 component_review_available=component_packet.exists(),
                 reviewable_component_names=[r['name'] for r in json.loads(component_packet.read_text())['parts']] if component_packet.exists() else [],
                 component_review_summary={k:v for k,v in json.loads(component_packet.read_text()).items() if k in ('proposal_count','unresolved_surface_area_fraction','uncertainty')} if component_packet.exists() else None,

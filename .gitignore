@@ -57,3 +57,20 @@ build/
 # Embedded upstream demo outputs and local packaging scratch space.
 /vendor/LightGlue/demo.ipynb
 /maintenance/source_checkouts/
+
+# Source-only GitHub exports; research materials stay in the workspace.
+/paper/
+/paper_submission_*/
+/releases/
+/reports/
+/results/
+/figures/
+/docs/archive/
+/docs/media/paper_*
+/configs/active_program_release.json
+/configs/experiment_scope.json
+**/apikey.txt
+**/auth.json
+**/hosts.yml
+**/runtime.env
+**/.codex/

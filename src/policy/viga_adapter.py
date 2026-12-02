@@ -314,7 +314,8 @@ def tool_schema(name: str, description: str, fields: dict) -> dict:
 
 async def run_viga(output: Path, calibration: dict, *, key: str, endpoint: str,
                    model: str | None=None, reasoning_effort: str | None=None, rounds: int=6, transport=None, seed_code: str | None=None,
-                   online_context: dict | None=None, resume_memory: list | None=None, replay_code: str | None=None):
+                   online_context: dict | None=None, resume_memory: list | None=None, replay_code: str | None=None,
+                   resume_session: dict | None=None):
     import numpy as np
     from harness.authentication import authentication_mode, harness_config
     auth_mode=authentication_mode()
@@ -341,7 +342,8 @@ async def run_viga(output: Path, calibration: dict, *, key: str, endpoint: str,
     from policy.account_tool_transport import CodexToolTransport
     transport=transport or (CodexToolTransport(output,reasoning_effort=reasoning_effort)
         if auth_mode=='chatgpt' else AstraResponses(output,reasoning_effort=reasoning_effort))
-    # Preserve original upstream run/update-memory methods, replacing only I/O.
+    # Preserve upstream run/update-memory methods. Prompts, executor, tools and
+    # verifier evidence are also adapted below; this is not an I/O-only port.
     generator_module.get_model_response=lambda c,a,n: transport.call('generator',c,a,n)
     verifier_module.get_model_response=lambda c,a,n: transport.call('verifier',c,a,n)
     factory=lambda **kw:OpenAI(**kw,max_retries=0,timeout=float(os.getenv('VIGA_API_TIMEOUT','600')),
@@ -392,6 +394,9 @@ async def run_viga(output: Path, calibration: dict, *, key: str, endpoint: str,
     session={'latest_images':[],'verifications':[],'ended':False,'successful_executions':0,
              'accepted_score':None,'accepted_execution':None,'accepted_pending_part_fits':[],'checkpoint_history':[]}
     session['grouping_requested']=bool(calibration.get('measured_partition_requested'))
+    if resume_session is not None:
+        if online_context or replay_code or not resume_memory:raise ValueError('Checkpoint continuation requires frozen-input memory')
+        session.update(copy.deepcopy(resume_session))
     def grouping_context(include_images=True):
         if not session['grouping_requested'] or not session['latest_images']:return []
         folder=Path(session['latest_images'][0]).parent/'grouping'
@@ -919,6 +924,9 @@ async def run_viga(output: Path, calibration: dict, *, key: str, endpoint: str,
                 from policy.part_repair_tool import transactional_part_fit
                 return await asyncio.to_thread(transactional_part_fit,output,calibration,arguments['target_description'])
             if name=='execute_and_evaluate' and self.role=='generator':
+                from runtime.viga_checkpoint_resume import pending_rendered_answer
+                pending_answer=pending_rendered_answer(session,arguments)
+                if pending_answer is not None:return pending_answer
                 try:validate_scene_code(arguments['code'])
                 except (SyntaxError,ValueError) as exc:return {'text':[f'Code rejected: {exc}']}
                 if session['grouping_requested'] and any(isinstance(node,ast.Call) and ast.unparse(node.func)=='bpy.ops.mesh.separate' for node in ast.walk(ast.parse(arguments['code']))):
